@@ -490,22 +490,24 @@ for measured overhead and the unvalidated 5 MiB memory target.
     History-backed suggestions may delete their history entries; bookmarks stay
     intact. Non-deletable rows leave Shift+Delete to normal text editing.
   - **Ask AI** — Submits prompt directly to the Agent
-  - **Experimental suggestion ordering** — An independent, default-off toggle
-    in **You and Dao** keeps the typed Search/Open action first, followed by
-    matching open tabs, commands, Ask AI, and the remaining Chromium results.
-    Enabling it preserves typed text during automatic updates and arrow-key
-    browsing; Right Arrow moves the caret, while Tab explicitly accepts a
-    selected suggestion. Enter submits the original query or address unless
-    the user explicitly selected a suggestion. An open tab at the typed address
-    never replaces the default Open action. Keyword-based site searches remain
-    selectable even when their edit text matches the original input.
-    Disabling the experiment restores
-    existing ordering and completion behavior. **Enhanced command bar
-    suggestions** separately enables more Chromium providers, current-page
-    context, and action labels; either setting works independently. Explicit
-    `>` command mode retains its command-only behavior.
+  - **Command bar suggestions** — In **You and Dao**, choose **Dao default**,
+    **Typed input first**, or **Arc style**. Existing opt-ins to experimental
+    ordering migrate to Typed input first. Dao default retains Chromium
+    completions and Dao commands. Typed input first keeps Search/Open first,
+    followed by open tabs, commands, Ask AI, and other Chromium results.
+    Arc style offers up to five recently used web tabs on an empty Cmd+T,
+    excluding the active tab, other profiles and Agent Space windows. Enter
+    switches to the highlighted tab without creating one. For a single-word
+    prefix it favors matching open-tab hosts or titles, then matching history
+    and bookmark results from Chromium. Only a matched tab in a normal browser
+    window offers Switch Tab. A bookmark for a site open only in Agent Space
+    opens in the user’s window. Exact addresses keep an Open action and
+    keyword searches remain available. Typed input first and Arc style keep
+    the query intact during keyboard browsing; Tab accepts an explicitly
+    selected row, and Enter executes the highlight. Enhanced suggestions,
+    Ask AI, and explicit `>` command mode remain separate settings.
   - **Open-tab search** — Normal input matches open-tab titles and URLs,
-    including UUIDs, without requiring `@tabs`. Both suggestion modes show a
+    including UUIDs, without requiring `@tabs`. All three strategies show a
     localized `Switch Tab` label; accepting the row activates the existing tab
     instead of opening a duplicate. Matching stays within the same profile and
     private-browsing context. Open-tab results retain the matched tab's identity,
@@ -516,7 +518,7 @@ for measured overhead and the unvalidated 5 MiB memory target.
     behave as URL suggestions: clicking or pressing Enter opens the address
     when the original tab is no longer available.
   - **System commands** — Normal input supplements Chromium results with at
-    most two whole-title or alias prefix matches; with experimental ordering off,
+    most two whole-title or alias prefix matches. In Dao default and Arc style,
     an exact safe UI command is promoted to the front. The **Enable > command
     mode** toggle in **You and Dao** settings is off by default and independent of
     enhanced suggestions. When enabled, `>` switches to provider-free command mode and
@@ -535,15 +537,15 @@ for measured overhead and the unvalidated 5 MiB memory target.
     current tab, window, or group title for display and completion; Agent
     Settings follows the browser's existing Settings availability checks.
   - URL-vs-query detection heuristics + inline completion when no
-    selection preview is active and experimental ordering is off; the native
+    selection preview is active in Dao default mode; the native
     textfield contains the typed prefix
     plus a selected completion suffix, derived from the default URL when its
     provider omits the suffix, so Select All, copy, and replacement
     edits include the completed text, while long suffixes keep the typed prefix
     and caret boundary visible
-  - Recognized addresses have an **Open** action in the first two rows in both
-    suggestion modes. It comes first when other suggestions only match by title
-    or an unrelated URL. With experimental ordering off, a default URL completion
+  - Recognized addresses have an **Open** action in the first two rows in all
+    three strategies. It comes first when other suggestions only match by title
+    or an unrelated URL. In Dao default, a default URL completion
     can stay first, with the exact address directly below it. Opening a bare
     domain uses Chromium's address-bar HTTPS upgrade policy in both new and
     current tabs. Explicit HTTP input is passed through to Chromium. Enter
@@ -559,10 +561,11 @@ for measured overhead and the unvalidated 5 MiB memory target.
     search provider alongside the full Chromium autocomplete result, including
     URL-like input and keyword-based site searches. The dropdown remains five
     rows tall and scrolls by pointer or keyboard when more results are available;
-    empty and whitespace-only input shows no suggestions
+    whitespace-only input shows no suggestions. An empty Cmd+T offers recent
+    web tabs in Arc style.
   - Enter executes the highlighted suggestion. Without a highlighted row, it
     searches or opens the current input; Ask AI requires a selected suggestion
-  - With experimental ordering off, the first result is highlighted automatically
+  - With Dao default, the first result is highlighted automatically
     without writing that row's
     `fill_into_edit` value into the native textfield; prefix-matching URL inline
     completion remains a distinct selected suffix, and only explicit arrow-key
@@ -572,7 +575,7 @@ for measured overhead and the unvalidated 5 MiB memory target.
     for stable results; Enter accepts the first highlighted suggestion even
     without a visible suffix or arrow-key selection, including while providers
     are still updating. Explicit arrow-key selection accepts that selected row.
-  - With experimental ordering off, deleting or cutting completion text,
+  - With Dao default, deleting or cutting completion text,
     including part of a suffix, cancels automatic highlighting and completion.
     Plain Backspace on an untouched non-identical selection preview restores
     the original query. Changed selections and deletion shortcuts use native

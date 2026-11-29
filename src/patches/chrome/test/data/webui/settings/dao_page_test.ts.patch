@@ -3,7 +3,7 @@ new file mode 100644
 index 0000000000..0000000001
 --- /dev/null
 +++ b/chrome/test/data/webui/settings/dao_page_test.ts
-@@ -0,0 +1,941 @@
+@@ -0,0 +1,935 @@
 +// Copyright 2026 Dao Browser Authors. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -217,10 +217,10 @@ index 0000000000..0000000001
 +          type: chrome.settingsPrivate.PrefType.BOOLEAN,
 +          value: false,
 +        },
-+        experimental_command_bar_ranking_enabled: {
-+          key: 'dao.experimental_command_bar_ranking_enabled',
-+          type: chrome.settingsPrivate.PrefType.BOOLEAN,
-+          value: false,
++        command_bar_suggestion_strategy: {
++          key: 'dao.command_bar_suggestion_strategy',
++          type: chrome.settingsPrivate.PrefType.STRING,
++          value: 'default',
 +        },
 +        command_bar_command_mode_enabled: {
 +          key: 'dao.command_bar_command_mode_enabled',
@@ -740,28 +740,22 @@ index 0000000000..0000000001
 +    assertTrue(!toggle.checked);
 +  });
 +
-+  test('experimentalCommandBarRankingToggleIsIndependent', function() {
-+    const toggle =
-+        page.shadowRoot!.querySelector<SettingsToggleButtonElement>(
-+            '#experimentalCommandBarRankingEnabled');
-+    assertTrue(!!toggle);
-+    assertEquals(
-+        'dao.experimental_command_bar_ranking_enabled', toggle.pref!.key);
-+    assertTrue(!toggle.checked);
-+    toggle.click();
++  test('commandBarStrategySelectsEachMode', function() {
++    const select = page.shadowRoot!.querySelector<HTMLSelectElement>(
++        '#commandBarStrategy')!;
++    assertEquals('default', select.value);
++    for (const mode of ['arc', 'typed-first', 'default']) {
++      select.value = mode;
++      select.dispatchEvent(new Event('change'));
++      assertEquals(mode, page.getPref<string>(
++          'dao.command_bar_suggestion_strategy').value);
++    }
++    page.setPrefValue('dao.command_bar_suggestion_strategy', 'arc');
 +    flush();
-+    assertTrue(toggle.checked);
-+    assertTrue(page.getPref<boolean>(
-+        'dao.experimental_command_bar_ranking_enabled').value);
++    assertEquals('arc', select.value);
 +    assertFalse(page.getPref<boolean>(
 +        'dao.enhanced_command_bar_suggestions_enabled').value);
-+    toggle.click();
-+    flush();
-+    assertTrue(!toggle.checked);
-+    assertFalse(page.getPref<boolean>(
-+        'dao.experimental_command_bar_ranking_enabled').value);
 +  });
-+
 +  test('askAiToggleBindsToDaoPref', function() {
 +    const toggle =
 +        page.shadowRoot!.querySelector<SettingsToggleButtonElement>(

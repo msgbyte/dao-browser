@@ -42,6 +42,7 @@
 #include "components/javascript_dialogs/app_modal_dialog_view.h"
 #include "components/keep_alive_registry/keep_alive_types.h"
 #include "components/keep_alive_registry/scoped_keep_alive.h"
+#include "components/prefs/pref_service.h"
 #include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/test/browser_test.h"
@@ -51,11 +52,14 @@
 #include "dao/browser/agent_space/dao_agent_space_service.h"
 #include "dao/browser/agent_space/dao_hidden_browser.h"
 #include "dao/browser/automation/dao_browser_tool_types.h"
+#include "dao/browser/dao_pref_names.h"
 #include "dao/browser/ui/views/dao_agent_cursor_view.h"
+#include "dao/browser/ui/views/dao_command_bar_view.h"
 #include "dao/browser/ui/views/dao_tab_identity.h"
 #include "net/dns/mock_host_resolver.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "ui/base/base_window.h"
+#include "ui/events/event.h"
 
 #if BUILDFLAG(IS_MAC)
 #include "ui/base/test/scoped_fake_nswindow_fullscreen.h"
@@ -194,6 +198,43 @@ IN_PROC_BROWSER_TEST_F(DaoAgentSpaceBrowserTest,
                 ->FindTabbedBrowser(false));
   EXPECT_EQ(1, space->GetTabCount());
   EXPECT_EQ(1, TabListInterface::From(browser())->GetTabCount());
+}
+
+IN_PROC_BROWSER_TEST_F(DaoAgentSpaceBrowserTest,
+                       ArcBookmarkOpensInUserWindowWhenUrlIsOpenInSpace) {
+  auto* profile = browser()->GetProfile();
+  profile->GetPrefs()->SetString(prefs::kDaoCommandBarSuggestionStrategy,
+                                 prefs::kCommandBarArc);
+  const GURL url = embedded_test_server()->GetURL("/title1.html");
+  const std::string space_id = CreateSpace(url);
+  ASSERT_TRUE(WaitForLoad(space_id));
+  ASSERT_TRUE(service_->ShowWindow(space_id));
+  browser()->GetWindow()->Activate();
+
+  auto* bar =
+      BrowserView::GetBrowserViewForBrowser(browser())->dao_command_bar();
+  bar->ShowForNewTab();
+  EXPECT_EQ(0, bar->GetVisibleSuggestionCountForTesting());
+  bar->SetUserInputAndInlineAutocompletionForTesting(u"handoff", u"");
+  // Chromium can flag an ordinary bookmark when its URL is open in a space.
+  AutocompleteMatch bookmark(nullptr, 1000, false,
+                             AutocompleteMatchType::BOOKMARK_TITLE);
+  bookmark.destination_url = url;
+  bookmark.contents = bookmark.fill_into_edit = u"Handoff notes";
+  bookmark.contents_class = {
+      {0, AutocompleteMatch::ACMatchClassification::NONE}};
+  bookmark.has_tab_match = true;
+  bar->SetAutocompleteMatchesForTesting({bookmark}, true);
+  ASSERT_EQ(bookmark.contents, bar->GetVisibleSuggestionTitleForTesting(0));
+  auto* tabs = browser()->tab_strip_model();
+  const int before = tabs->count();
+  bar->HandleKeyEvent(nullptr, ui::KeyEvent(ui::EventType::kKeyPressed,
+                                            ui::VKEY_RETURN, ui::EF_NONE));
+  ASSERT_EQ(before + 1, tabs->count());
+  auto* opened = tabs->GetActiveWebContents();
+  ASSERT_TRUE(content::WaitForLoadStop(opened));
+  EXPECT_EQ(url, opened->GetLastCommittedURL());
+  EXPECT_NE(opened, Space(space_id)->GetCurrentContents());
 }
 
 IN_PROC_BROWSER_TEST_F(DaoAgentSpaceBrowserTest,

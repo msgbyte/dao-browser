@@ -23,8 +23,8 @@ diff --git a/chrome/browser/extensions/api/settings_private/prefs_util.cc b/chro
 +      settings_api::PrefType::kBoolean;
 +  (*s_allowlist)[dao::prefs::kDaoEnhancedCommandBarSuggestionsEnabled] =
 +      settings_api::PrefType::kBoolean;
-+  (*s_allowlist)[dao::prefs::kDaoExperimentalCommandBarRankingEnabled] =
-+      settings_api::PrefType::kBoolean;
++  (*s_allowlist)[dao::prefs::kDaoCommandBarSuggestionStrategy] =
++      settings_api::PrefType::kString;
 +  (*s_allowlist)[dao::prefs::kDaoCommandBarCommandModeEnabled] =
 +      settings_api::PrefType::kBoolean;
 +  (*s_allowlist)[dao::prefs::kDaoAskAiEnabled] =

@@ -351,10 +351,10 @@ diff --git a/chrome/browser/ui/webui/settings/settings_localized_strings_provide
 +       IDS_SETTINGS_ENHANCED_COMMAND_BAR_SUGGESTIONS_ENABLED_LABEL},
 +      {"enhancedCommandBarSuggestionsEnabledSubLabel",
 +       IDS_SETTINGS_ENHANCED_COMMAND_BAR_SUGGESTIONS_ENABLED_SUB_LABEL},
-+      {"experimentalCommandBarRankingLabel",
-+       IDS_DAO_COMMAND_BAR_EXPERIMENTAL_RANKING_LABEL},
-+      {"experimentalCommandBarRankingSubLabel",
-+       IDS_DAO_COMMAND_BAR_EXPERIMENTAL_RANKING_SUB_LABEL},
++      {"commandBarStrategyLabel", IDS_DAO_COMMAND_BAR_STRATEGY_LABEL},
++      {"commandBarStrategyDefault", IDS_DAO_COMMAND_BAR_STRATEGY_DEFAULT},
++      {"commandBarStrategyTypedFirst", IDS_DAO_COMMAND_BAR_STRATEGY_TYPED_FIRST},
++      {"commandBarStrategyArc", IDS_DAO_COMMAND_BAR_STRATEGY_ARC},
 +      {"commandBarCommandModeEnabledLabel",
 +       IDS_SETTINGS_COMMAND_BAR_COMMAND_MODE_ENABLED_LABEL},
 +      {"commandBarCommandModeEnabledSubLabel",
@@ -408,7 +408,7 @@ diff --git a/chrome/browser/ui/webui/settings/settings_localized_strings_provide
  void AddSecurityKeysStrings(content::WebUIDataSource* html_source) {
    static constexpr webui::LocalizedString kSecurityKeysStrings[] = {
        {"securityBundleResetToDefaultsButtonLabel",
-@@ -4600,6 +4954,7 @@
+@@ -4600,6 +4957,7 @@
    AddClearBrowsingDataStrings(html_source, profile);
    AddCommonStrings(html_source, profile);
    AddDownloadsStrings(html_source);

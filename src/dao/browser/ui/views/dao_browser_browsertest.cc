@@ -3864,8 +3864,8 @@ IN_PROC_BROWSER_TEST_F(DaoAddressBarBrowserTest,
 
 class DaoCommandBarBrowserTest : public InProcessBrowserTest {
  protected:
-  static constexpr char kExperimentalRankingPref[] =
-      "dao.experimental_command_bar_ranking_enabled";
+  static constexpr auto& kStrategyPref =
+      dao::prefs::kDaoCommandBarSuggestionStrategy;
 
   class DeletionTestProvider : public AutocompleteProvider {
    public:
@@ -4414,10 +4414,129 @@ IN_PROC_BROWSER_TEST_F(DaoCommandBarBrowserTest,
 }
 
 IN_PROC_BROWSER_TEST_F(DaoCommandBarBrowserTest,
+                       MigratesSuggestionStrategyOnce) {
+  auto* prefs = browser()->GetProfile()->GetPrefs();
+  prefs->SetBoolean(dao::prefs::kDaoExperimentalCommandBarRankingEnabled, true);
+  dao::prefs::MigrateCommandBarSuggestionStrategy(prefs);
+  EXPECT_EQ("typed-first", prefs->GetString(kStrategyPref));
+  EXPECT_FALSE(prefs->GetUserPrefValue(
+      dao::prefs::kDaoExperimentalCommandBarRankingEnabled));
+  prefs->SetString(kStrategyPref, "arc");
+  prefs->SetBoolean(dao::prefs::kDaoExperimentalCommandBarRankingEnabled, true);
+  dao::prefs::MigrateCommandBarSuggestionStrategy(prefs);
+  EXPECT_EQ("arc", prefs->GetString(kStrategyPref));
+}
+
+IN_PROC_BROWSER_TEST_F(DaoCommandBarBrowserTest,
+                       ArcStyleRecentTabAcceptsEnterWithoutCreatingATab) {
+  auto* prefs = browser()->GetProfile()->GetPrefs();
+  ASSERT_TRUE(prefs->FindPreference(kStrategyPref));
+  prefs->SetString(kStrategyPref, "arc");
+  ASSERT_TRUE(embedded_test_server()->Start());
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(
+      browser(), embedded_test_server()->GetURL("/title2.html")));
+  auto* tabs = browser()->tab_strip_model();
+  auto* target = tabs->GetActiveWebContents();
+  ASSERT_TRUE(AddTabAtIndexToBrowser(browser(), 0, GURL("about:blank"),
+                                     ui::PAGE_TRANSITION_TYPED));
+  const int tab_count = tabs->count();
+  auto* bar = GetBrowserView(browser())->dao_command_bar();
+  bar->ShowForNewTab();
+  ASSERT_EQ(1, bar->GetVisibleSuggestionCountForTesting());
+  EXPECT_EQ(0, bar->GetSelectedIndexForTesting());
+  EXPECT_TRUE(bar->GetUserInputTextForTesting().empty());
+  auto* field = FindDescendantViewOfClass<views::Textfield>(bar);
+  ASSERT_TRUE(field);
+  ASSERT_TRUE(base::test::RunUntil([&] { return field->HasFocus(); }));
+  SendDialogKey(bar->GetWidget(), ui::VKEY_RETURN);
+  EXPECT_EQ(target, tabs->GetActiveWebContents());
+  EXPECT_EQ(tab_count, tabs->count());
+
+  tabs->ActivateTabAt(0);
+  const std::u16string title = target->GetTitle();
+  ASSERT_FALSE(title.empty());
+  bar->ShowForNewTab();
+  ASSERT_TRUE(EnterCommandBarText(bar, title.substr(0, 3)));
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    return bar->GetVisibleSuggestionCountForTesting() > 0 &&
+           HasDescendantLabelText(bar, title);
+  }));
+  SendDialogKey(bar->GetWidget(), ui::VKEY_RETURN);
+  EXPECT_EQ(target, tabs->GetActiveWebContents());
+  EXPECT_EQ(tab_count, tabs->count());
+
+  prefs->SetString(kStrategyPref, "default");
+  bar->ShowForNewTab();
+  EXPECT_EQ(0, bar->GetVisibleSuggestionCountForTesting());
+}
+
+IN_PROC_BROWSER_TEST_F(DaoCommandBarBrowserTest,
+                       ArcStylePromotedTabRetainsHistoryDeletion) {
+  browser()->GetProfile()->GetPrefs()->SetString(kStrategyPref, "arc");
+  ASSERT_TRUE(embedded_test_server()->Start());
+  const GURL url = embedded_test_server()->GetURL("/title2.html");
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), url));
+  auto* tabs = browser()->tab_strip_model();
+  const std::u16string title = tabs->GetActiveWebContents()->GetTitle();
+  ASSERT_TRUE(AddTabAtIndexToBrowser(browser(), 0, GURL("about:blank"),
+                                     ui::PAGE_TRANSITION_TYPED));
+  auto* bar = GetBrowserView(browser())->dao_command_bar();
+  bar->ShowForNewTab();
+  ASSERT_TRUE(EnterCommandBarText(bar, title.substr(0, 3)));
+
+  AutocompleteMatch tab(nullptr, 1000, false, AutocompleteMatchType::OPEN_TAB);
+  tab.destination_url = url;
+  tab.contents = tab.fill_into_edit = base::UTF8ToUTF16(url.spec());
+  tab.description = title;
+  deletion_provider_ = base::MakeRefCounted<DeletionTestProvider>();
+  AutocompleteMatch history(deletion_provider_.get(), 900, true,
+                            AutocompleteMatchType::HISTORY_URL);
+  history.destination_url = url;
+  tab.duplicate_matches.push_back(history);
+  bar->SetAutocompleteMatchesForTesting({tab}, true);
+  ASSERT_TRUE(FindSwitchTabSuggestion(bar));
+  SendDialogKey(bar->GetWidget(), ui::VKEY_DELETE, ui::EF_SHIFT_DOWN);
+  EXPECT_EQ(std::vector<GURL>{url}, deletion_provider_->deleted_urls);
+  EXPECT_EQ(2, tabs->count());
+}
+
+IN_PROC_BROWSER_TEST_F(DaoCommandBarBrowserTest,
+                       ArcStylePromotesHistoryHostPrefixOverSearch) {
+  auto* prefs = browser()->GetProfile()->GetPrefs();
+  ASSERT_TRUE(prefs->FindPreference(kStrategyPref));
+  prefs->SetString(kStrategyPref, "arc");
+  auto* bar = GetBrowserView(browser())->dao_command_bar();
+  bar->ShowForNewTab();
+  bar->SetUserInputAndInlineAutocompletionForTesting(u"git", u"");
+  AutocompleteMatch search(nullptr, 1400, false,
+                           AutocompleteMatchType::SEARCH_SUGGEST);
+  search.contents = search.fill_into_edit = u"git tutorial";
+  search.destination_url = GURL("https://example.com/search?q=git+tutorial");
+  AutocompleteMatch remote(nullptr, 1300, false,
+                           AutocompleteMatchType::NAVSUGGEST);
+  remote.contents = remote.fill_into_edit = u"gitpromo.example";
+  remote.destination_url = GURL("https://gitpromo.example/");
+  AutocompleteMatch history(nullptr, 1200, false,
+                            AutocompleteMatchType::HISTORY_URL);
+  history.contents = history.fill_into_edit = u"github.com";
+  history.destination_url = GURL("https://github.com/");
+  bar->SetAutocompleteMatchesForTesting({search, remote, history}, true);
+  EXPECT_EQ(u"github.com", bar->GetVisibleSuggestionTitleForTesting(0));
+  EXPECT_EQ(0, bar->GetSelectedIndexForTesting());
+  EXPECT_EQ(u"git", bar->GetUserInputTextForTesting());
+
+  bar->SetUserInputAndInlineAutocompletionForTesting(u"例", u"");
+  history.destination_url = GURL("https://xn--fsqu00a.cn/");
+  history.contents = history.fill_into_edit = u"例子.cn";
+  bar->SetAutocompleteMatchesForTesting({search, history}, true);
+  EXPECT_EQ(u"例子.cn", bar->GetVisibleSuggestionTitleForTesting(0));
+}
+
+IN_PROC_BROWSER_TEST_F(DaoCommandBarBrowserTest,
                        ExperimentalRankingIsOptInAndPreservesInput) {
   auto* prefs = browser()->GetProfile()->GetPrefs();
-  ASSERT_NE(nullptr, prefs->FindPreference(kExperimentalRankingPref));
-  EXPECT_FALSE(prefs->GetBoolean(kExperimentalRankingPref));
+  ASSERT_NE(nullptr, prefs->FindPreference(kStrategyPref));
+  EXPECT_EQ("default", prefs->GetString(kStrategyPref));
   auto* bar = GetBrowserView(browser())->dao_command_bar();
   auto* field = FindDescendantViewOfClass<views::Textfield>(bar);
   ASSERT_NE(nullptr, field);
@@ -4443,7 +4562,7 @@ IN_PROC_BROWSER_TEST_F(DaoCommandBarBrowserTest,
                       enhanced);
     for (bool experimental : {false, true, false}) {
       SCOPED_TRACE(experimental);
-      prefs->SetBoolean(kExperimentalRankingPref, experimental);
+      prefs->SetString(kStrategyPref, experimental ? "typed-first" : "default");
       bar->ShowForNewTab();
       bar->SetUserInputAndInlineAutocompletionForTesting(u"git", u"");
       bar->SetAutocompleteMatchesForTesting({history, search, tab}, true);
@@ -4486,7 +4605,7 @@ IN_PROC_BROWSER_TEST_F(DaoCommandBarBrowserTest,
     }
   }
 
-  prefs->SetBoolean(kExperimentalRankingPref, true);
+  prefs->SetString(kStrategyPref, "typed-first");
   bar->ShowForNewTab();
   bar->SetUserInputAndInlineAutocompletionForTesting(u"settings", u"");
   bar->SetAutocompleteMatchesForTesting({});
@@ -4498,8 +4617,8 @@ IN_PROC_BROWSER_TEST_F(DaoCommandBarBrowserTest,
 IN_PROC_BROWSER_TEST_F(DaoCommandBarBrowserTest,
                        ExperimentalRankingSearchesUnlessTabExplicitlyChosen) {
   auto* prefs = browser()->GetProfile()->GetPrefs();
-  ASSERT_NE(nullptr, prefs->FindPreference(kExperimentalRankingPref));
-  prefs->SetBoolean(kExperimentalRankingPref, true);
+  ASSERT_NE(nullptr, prefs->FindPreference(kStrategyPref));
+  prefs->SetString(kStrategyPref, "typed-first");
   ASSERT_TRUE(embedded_test_server()->Start());
   ASSERT_TRUE(ui_test_utils::NavigateToURL(
       browser(), embedded_test_server()->GetURL("/title1.html")));
@@ -4612,7 +4731,7 @@ IN_PROC_BROWSER_TEST_F(DaoCommandBarBrowserTest,
   auto* bar = GetBrowserView(browser())->dao_command_bar();
   for (bool experimental : {false, true}) {
     SCOPED_TRACE(experimental);
-    prefs->SetBoolean(kExperimentalRankingPref, experimental);
+    prefs->SetString(kStrategyPref, experimental ? "typed-first" : "default");
     bar->ShowForNewTab();
     bar->SetUserInputAndInlineAutocompletionForTesting(tab.contents, u"");
     bar->SetAutocompleteMatchesForTesting({tab}, false);
@@ -4637,7 +4756,7 @@ IN_PROC_BROWSER_TEST_F(DaoCommandBarBrowserTest,
 IN_PROC_BROWSER_TEST_F(DaoCommandBarBrowserTest,
                        ExperimentalRankingPreservesKeywordSearch) {
   auto* prefs = browser()->GetProfile()->GetPrefs();
-  prefs->SetBoolean(kExperimentalRankingPref, true);
+  prefs->SetString(kStrategyPref, "typed-first");
   ASSERT_TRUE(embedded_test_server()->Start());
   auto* service =
       TemplateURLServiceFactory::GetForProfile(browser()->GetProfile());
@@ -4706,8 +4825,7 @@ IN_PROC_BROWSER_TEST_F(DaoCommandBarBrowserTest,
 
 IN_PROC_BROWSER_TEST_F(DaoCommandBarBrowserTest,
                        ExperimentalRankingPreservesHistoryDeletion) {
-  browser()->GetProfile()->GetPrefs()->SetBoolean(kExperimentalRankingPref,
-                                                  true);
+  browser()->GetProfile()->GetPrefs()->SetString(kStrategyPref, "typed-first");
   auto* bar = GetBrowserView(browser())->dao_command_bar();
   deletion_provider_ = base::MakeRefCounted<DeletionTestProvider>();
   for (bool typed_url : {false, true}) {
@@ -4747,8 +4865,7 @@ IN_PROC_BROWSER_TEST_F(DaoCommandBarBrowserTest,
 
 IN_PROC_BROWSER_TEST_F(DaoCommandBarBrowserTest,
                        ExperimentalRankingParsesTypedAddresses) {
-  browser()->GetProfile()->GetPrefs()->SetBoolean(kExperimentalRankingPref,
-                                                  true);
+  browser()->GetProfile()->GetPrefs()->SetString(kStrategyPref, "typed-first");
   ASSERT_TRUE(embedded_test_server()->Start());
   const GURL local_url = embedded_test_server()->GetURL("/title1.html");
   const std::vector<std::pair<std::u16string, GURL>> cases = {
@@ -5438,7 +5555,8 @@ IN_PROC_BROWSER_TEST_F(DaoCommandBarBrowserTest,
   const std::u16string text = u"data:text/plain,local notes";
   auto* bar = GetBrowserView(browser())->dao_command_bar();
   for (bool experimental : {false, true}) {
-    profile->GetPrefs()->SetBoolean(kExperimentalRankingPref, experimental);
+    profile->GetPrefs()->SetString(kStrategyPref,
+                                   experimental ? "typed-first" : "default");
     for (bool choose_search : {false, true}) {
       bar->ShowForNewTab();
       ASSERT_TRUE(EnterCommandBarText(bar, text));

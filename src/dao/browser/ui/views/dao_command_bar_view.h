@@ -172,6 +172,8 @@ class DaoCommandBarView : public views::View,
   void StartAutocomplete(const std::u16string& text);
   void StopAutocomplete();
   void ClearSuggestions();
+  void UpdateEmptySuggestions();
+  void CollectArcTabMatches(const std::u16string& prefix);
   void UpdateSuggestions(const AutocompleteInput& input);
   void AddTypedInputSuggestion(const GURL& typed_url,
                                const url::Parsed& parts,
@@ -204,6 +206,7 @@ class DaoCommandBarView : public views::View,
   void OnSuggestionRemoved(int index);
   bool EnhancedSuggestionsEnabled() const;
   bool ExperimentalRankingEnabled() const;
+  bool ArcStyleEnabled() const;
   bool AskAiEnabled() const;
   int GetAutocompleteProviderTypesForCurrentMode() const;
   const AutocompleteMatch* GetSelectedVisibleAutocompleteMatch() const;
@@ -227,6 +230,7 @@ class DaoCommandBarView : public views::View,
 
   std::vector<raw_ptr<DaoSuggestionItemView>> suggestion_views_;
   std::vector<AutocompleteMatch> visible_matches_;
+  ACMatches arc_tab_matches_;
   std::vector<SuggestionRow> displayed_rows_;
   // Keep each open-tab result bound across asynchronous updates of one query.
   std::map<std::pair<GURL, std::u16string>, tabs::TabHandle> open_tab_targets_;

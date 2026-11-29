@@ -3,7 +3,7 @@ new file mode 100644
 index 0000000000..0000000001
 --- /dev/null
 +++ b/chrome/browser/resources/settings/dao_page/dao_page.ts
-@@ -0,0 +1,404 @@
+@@ -0,0 +1,408 @@
 +// Copyright 2026 Dao Browser Authors. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -395,6 +395,10 @@ index 0000000000..0000000001
 +    return searchRequest.getSearchResult();
 +  }
 +
++  private onCommandBarStrategyChange_(event: Event) {
++    this.setPrefValue('dao.command_bar_suggestion_strategy',
++                      (event.target as HTMLSelectElement).value);
++  }
 +  private onImportBrowserDataClick_() {
 +    OpenWindowProxyImpl.getInstance().openUrl('dao://import/');
 +  }

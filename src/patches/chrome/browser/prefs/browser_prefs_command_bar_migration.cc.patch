@@ -1,0 +1,8 @@
+--- a/chrome/browser/prefs/browser_prefs.cc
++++ b/chrome/browser/prefs/browser_prefs.cc
+@@ -2457,4 +2457,5 @@
+ void MigrateObsoleteProfilePrefs(PrefService* profile_prefs,
+                                  const base::FilePath& profile_path) {
++  dao::prefs::MigrateCommandBarSuggestionStrategy(profile_prefs);
+   // IMPORTANT NOTE: This code is *not* run on iOS Chrome. If a pref is migrated
+   // or cleared here, and that pref is also used in iOS Chrome, it may also need

@@ -9,6 +9,7 @@
 #include <optional>
 #include <utility>
 
+#include "base/containers/span.h"
 #include "base/i18n/case_conversion.h"
 #include "base/memory/scoped_refptr.h"
 #include "base/strings/escape.h"
@@ -57,9 +58,11 @@
 #include "components/search_engines/template_url_service.h"
 #include "components/sessions/core/tab_restore_service.h"
 #include "components/url_formatter/url_fixer.h"
+#include "components/url_formatter/url_formatter.h"
 #include "components/vector_icons/vector_icons.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/common/url_constants.h"
+#include "dao/browser/agent_space/dao_agent_space_service.h"
 #include "dao/browser/dao_pref_names.h"
 #include "dao/browser/strings/grit/dao_strings.h"
 #include "dao/browser/ui/views/dao_address_bar_view.h"
@@ -283,6 +286,22 @@ std::u16string InlineCompletionForMatch(const AutocompleteMatch& match,
 std::u16string NormalizeCommandText(const std::u16string& text) {
   return base::i18n::ToLower(
       base::CollapseWhitespace(text, /*trim_sequences_with_line_breaks=*/true));
+}
+
+bool MatchesArcPrefix(const GURL& url,
+                      const std::u16string& title,
+                      const std::u16string& prefix) {
+  std::string_view host = url.host();
+  host = base::RemovePrefix(host, "www.").value_or(host);
+  return base::ASCIIToUTF16(host).starts_with(prefix) ||
+         (host.contains("xn--") &&
+          url_formatter::IDNToUnicode(host).starts_with(prefix)) ||
+         base::i18n::ToLower(title).starts_with(prefix);
+}
+
+bool IsArcTabWindow(const BrowserWindowInterface* window) {
+  return window->GetType() == BrowserWindowInterface::TYPE_NORMAL &&
+         !DaoAgentSpaceService::IsAgentSpaceBrowser(window);
 }
 
 std::vector<std::u16string> CommandTerms(const CommandDefinition& command) {
@@ -525,8 +544,15 @@ bool DaoCommandBarView::AskAiEnabled() const {
 
 bool DaoCommandBarView::ExperimentalRankingEnabled() const {
   return browser_ && browser_->GetProfile() &&
-         browser_->GetProfile()->GetPrefs()->GetBoolean(
-             dao::prefs::kDaoExperimentalCommandBarRankingEnabled);
+         browser_->GetProfile()->GetPrefs()->GetString(
+             prefs::kDaoCommandBarSuggestionStrategy) ==
+             prefs::kCommandBarTypedFirst;
+}
+
+bool DaoCommandBarView::ArcStyleEnabled() const {
+  return browser_ && browser_->GetProfile() &&
+         browser_->GetProfile()->GetPrefs()->GetString(
+             prefs::kDaoCommandBarSuggestionStrategy) == prefs::kCommandBarArc;
 }
 
 int DaoCommandBarView::GetAutocompleteProviderTypesForCurrentMode() const {
@@ -723,9 +749,8 @@ void DaoCommandBarView::ShowForNewTab() {
   textfield_->SetText(u"");
   updating_textfield_ = false;
 
-  // Show search icon for new tab mode (empty input)
   UpdateInputIcon();
-  ClearSuggestions();
+  UpdateEmptySuggestions();
 
   base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
       FROM_HERE, base::BindOnce(&DaoCommandBarView::DeferredRequestFocus,
@@ -961,7 +986,7 @@ void DaoCommandBarView::ContentsChanged(views::Textfield* sender,
 
   if (trimmed.empty()) {
     StopAutocomplete();
-    ClearSuggestions();
+    UpdateEmptySuggestions();
     return;
   }
 
@@ -1042,7 +1067,7 @@ bool DaoCommandBarView::HandleKeyEvent(views::Textfield* sender,
     return true;
   }
 
-  if (ExperimentalRankingEnabled()) {
+  if (ExperimentalRankingEnabled() || ArcStyleEnabled()) {
     if (key_event.key_code() == ui::VKEY_RIGHT) {
       return false;
     }
@@ -1144,6 +1169,7 @@ void DaoCommandBarView::OnResultChanged(AutocompleteController* controller,
 void DaoCommandBarView::StartAutocomplete(const std::u16string& text) {
   ++autocomplete_start_count_for_testing_;
   open_tab_targets_.clear();
+  arc_tab_matches_.clear();
   InitAutocompleteController();
   if (!autocomplete_controller_ || !scheme_classifier_) {
     return;
@@ -1155,6 +1181,14 @@ void DaoCommandBarView::StartAutocomplete(const std::u16string& text) {
     StopAutocomplete();
     UpdateSuggestions(input);
     return;
+  }
+  if (ArcStyleEnabled() &&
+      !TypedUrlForOpen(input, InputPrivacy::kNormal).is_valid()) {
+    const auto prefix = NormalizeCommandText(text);
+    if (!prefix.empty() &&
+        prefix.find_first_of(base::kWhitespaceUTF16) == prefix.npos) {
+      CollectArcTabMatches(prefix);
+    }
   }
   if (EnhancedSuggestionsEnabled()) {
     if (auto* contents = browser_->tab_strip_model()->GetActiveWebContents()) {
@@ -1201,6 +1235,7 @@ void DaoCommandBarView::ClearSuggestions() {
   visible_matches_.clear();
   displayed_rows_.clear();
   open_tab_targets_.clear();
+  arc_tab_matches_.clear();
   dropdown_scroll_view_->SetVisible(false);
   visible_suggestion_count_ = 0;
   selected_index_ = -1;
@@ -1209,6 +1244,66 @@ void DaoCommandBarView::ClearSuggestions() {
   selection_explicitly_changed_ = false;
   ask_ai_row_index_ = -1;
   InvalidateLayout();
+}
+
+void DaoCommandBarView::UpdateEmptySuggestions() {
+  ClearSuggestions();
+  if (is_new_tab_mode_ && user_input_text_.empty() && ArcStyleEnabled()) {
+    CollectArcTabMatches(u"");
+    UpdateSuggestions(AutocompleteInput());
+  }
+}
+
+void DaoCommandBarView::CollectArcTabMatches(const std::u16string& prefix) {
+  std::vector<tabs::TabInterface*> matches;
+  auto* active = browser_->GetTabStripModel()->GetActiveWebContents();
+  for (auto* window : GetAllBrowserWindowInterfaces()) {
+    if (window->GetProfile() != browser_->GetProfile() ||
+        window->IsDeleteScheduled() || !IsArcTabWindow(window)) {
+      continue;
+    }
+    auto* model = window->GetTabStripModel();
+    for (int i = 0; i < model->count(); ++i) {
+      auto* tab = model->GetTabAtIndex(i);
+      auto* contents = tab->GetContents();
+      const GURL& url = contents->GetLastCommittedURL();
+      if (contents != active && url.SchemeIsHTTPOrHTTPS() &&
+          !HasCredentials(url) && contents->GetVisibleURL() == url &&
+          (prefix.empty() ||
+           MatchesArcPrefix(url, contents->GetTitle(), prefix))) {
+        matches.push_back(tab);
+      }
+    }
+  }
+  std::stable_sort(matches.begin(), matches.end(), [](auto* lhs, auto* rhs) {
+    return lhs->GetContents()->GetLastActiveTimeTicks() >
+           rhs->GetContents()->GetLastActiveTimeTicks();
+  });
+  for (auto* tab : matches) {
+    auto* contents = tab->GetContents();
+    const GURL& url = contents->GetLastCommittedURL();
+    if (!open_tab_targets_
+             .emplace(std::make_pair(url, contents->GetTitle()),
+                      tab->GetHandle())
+             .second) {
+      continue;
+    }
+    AutocompleteMatch match(nullptr, 0, false, AutocompleteMatchType::OPEN_TAB);
+    match.destination_url = url;
+    match.fill_into_edit = base::UTF8ToUTF16(url.spec());
+    match.contents = url_formatter::FormatUrl(url);
+    match.contents_class = {{0, AutocompleteMatch::ACMatchClassification::URL}};
+    match.description = contents->GetTitle();
+    if (!match.description.empty()) {
+      match.description_class = {
+          {0, AutocompleteMatch::ACMatchClassification::NONE}};
+    }
+    match.has_tab_match = true;
+    arc_tab_matches_.push_back(std::move(match));
+    if (arc_tab_matches_.size() == kVisibleSuggestionRows) {
+      break;
+    }
+  }
 }
 
 std::vector<int> DaoCommandBarView::GetMatchingCommandIndices(
@@ -1308,7 +1403,10 @@ void DaoCommandBarView::UpdateSuggestions(const AutocompleteInput& input) {
   }
 
   const std::u16string search_terms = NormalizeSearchTerms(user_input_text_);
-  if (search_terms.empty()) {
+  const bool arc_style = ArcStyleEnabled();
+  const bool recent_tabs =
+      arc_style && is_new_tab_mode_ && user_input_text_.empty();
+  if (search_terms.empty() && !recent_tabs) {
     ClearSuggestions();
     return;
   }
@@ -1334,19 +1432,21 @@ void DaoCommandBarView::UpdateSuggestions(const AutocompleteInput& input) {
   const GURL& typed_url = TypedUrlForOpen(input, privacy);
   const bool data_url = privacy == InputPrivacy::kDataUrl;
   const bool show_ask_ai =
-      !command_mode_ && privacy == InputPrivacy::kNormal && AskAiEnabled() &&
-      !typed_url.is_valid() &&
+      !recent_tabs && !command_mode_ && privacy == InputPrivacy::kNormal &&
+      AskAiEnabled() && !typed_url.is_valid() &&
       (experimental_ranking_enabled || !LooksLikeURL(user_input_text_));
   visible_matches_.clear();
   displayed_rows_.clear();
-  if (!command_mode_ && privacy == InputPrivacy::kNormal) {
-    visible_matches_.reserve(result.size() + 1);
-    for (size_t i = 0; i < result.size(); ++i) {
-      if (HasCredentials(result.match_at(i).destination_url)) {
+  if (arc_style && !command_mode_ && privacy == InputPrivacy::kNormal) {
+    visible_matches_ = arc_tab_matches_;
+  }
+  if (!recent_tabs && !command_mode_ && privacy == InputPrivacy::kNormal) {
+    visible_matches_.reserve(visible_matches_.size() + result.size() + 1);
+    for (const auto& candidate : result) {
+      if (HasCredentials(candidate.destination_url)) {
         continue;
       }
-      visible_matches_.push_back(result.match_at(i));
-      auto& match = visible_matches_.back();
+      AutocompleteMatch match = candidate;
       // Saved tab-switch suggestions are history, not live tab identities.
       if (match.type == AutocompleteMatchType::OPEN_TAB && match.provider &&
           match.provider->type() == AutocompleteProvider::TYPE_SHORTCUTS) {
@@ -1359,12 +1459,33 @@ void DaoCommandBarView::UpdateSuggestions(const AutocompleteInput& input) {
         if (inserted) {
           target->second = FindOpenTabTarget(match);
         }
+        if (arc_style) {
+          if (!target->second.Get()) {
+            continue;
+          }
+          match.has_tab_match = true;
+          auto local_tabs =
+              base::span(visible_matches_).first(arc_tab_matches_.size());
+          auto local = std::ranges::find_if(local_tabs, [&](const auto& tab) {
+            return tab.destination_url == match.destination_url &&
+                   tab.description == match.description;
+          });
+          if (local != local_tabs.end()) {
+            // Keep the recent-tab position and Chromium's deletable duplicates.
+            *local = std::move(match);
+            continue;
+          }
+        }
+      } else if (arc_style) {
+        // Chromium's URL-only tab flag also matches Agent Space windows.
+        match.has_tab_match = false;
       }
+      visible_matches_.push_back(std::move(match));
     }
   }
 
   const bool exact_search_is_visible =
-      command_mode_ || privacy == InputPrivacy::kCredentials ||
+      recent_tabs || command_mode_ || privacy == InputPrivacy::kCredentials ||
       std::any_of(visible_matches_.begin(), visible_matches_.end(),
                   [&](const AutocompleteMatch& match) {
                     return IsExactSearchMatch(match, search_terms);
@@ -1384,6 +1505,33 @@ void DaoCommandBarView::UpdateSuggestions(const AutocompleteInput& input) {
   }
   if (show_ask_ai && visible_matches_.empty()) {
     non_command_rows.push_back({SuggestionRow::Kind::kAskAi, 0});
+  }
+
+  if (arc_style && !typed_url.is_valid() && !recent_tabs && !command_mode_ &&
+      privacy == InputPrivacy::kNormal &&
+      search_terms.find_first_of(base::kWhitespaceUTF16) == search_terms.npos) {
+    const auto prefix = base::i18n::ToLower(search_terms);
+    std::stable_partition(
+        non_command_rows.begin(), non_command_rows.end(),
+        [&](const SuggestionRow& row) {
+          if (row.kind != SuggestionRow::Kind::kAutocomplete) {
+            return false;
+          }
+          const auto& match = visible_matches_[row.index];
+          switch (match.type) {
+            case AutocompleteMatchType::OPEN_TAB:
+            case AutocompleteMatchType::HISTORY_URL:
+            case AutocompleteMatchType::HISTORY_TITLE:
+            case AutocompleteMatchType::HISTORY_BODY:
+            case AutocompleteMatchType::HISTORY_KEYWORD:
+            case AutocompleteMatchType::BOOKMARK_TITLE:
+              return match.destination_url.SchemeIsHTTPOrHTTPS() &&
+                     MatchesArcPrefix(match.destination_url, match.description,
+                                      prefix);
+            default:
+              return false;
+          }
+        });
   }
 
   const std::vector<int> matching_commands =
@@ -1439,7 +1587,7 @@ void DaoCommandBarView::UpdateSuggestions(const AutocompleteInput& input) {
       !AutocompleteMatch::IsSearchType(visible_matches_.front().type) &&
       visible_matches_.front().destination_url.is_valid() &&
       !IsDirectNavigationScheme(visible_matches_.front().destination_url);
-  if (!command_mode_ &&
+  if (!command_mode_ && !recent_tabs &&
       (typed_url.is_valid() ||
        (privacy == InputPrivacy::kNormal &&
         (experimental_ranking_enabled || needs_safe_default)))) {
@@ -1485,7 +1633,8 @@ void DaoCommandBarView::UpdateSuggestions(const AutocompleteInput& input) {
     if (row.kind == SuggestionRow::Kind::kAskAi) {
       suggestion_views_[i]->SetAskAiPrompt(
           user_input_text_,
-          enhanced_suggestions_enabled || experimental_ranking_enabled
+          arc_style || enhanced_suggestions_enabled ||
+                  experimental_ranking_enabled
               ? l10n_util::GetStringUTF16(IDS_DAO_SUGGESTION_INTENT_ASK_DAO)
               : std::u16string());
       suggestion_views_[i]->SetVisible(true);
@@ -1502,7 +1651,7 @@ void DaoCommandBarView::UpdateSuggestions(const AutocompleteInput& input) {
       bool is_bookmark =
           bookmark_model && bookmark_model->IsBookmarked(match.destination_url);
       const bool show_intent =
-          data_url || enhanced_suggestions_enabled ||
+          arc_style || data_url || enhanced_suggestions_enabled ||
           experimental_ranking_enabled ||
           match.type == AutocompleteMatchType::URL_WHAT_YOU_TYPED ||
           match.has_tab_match.value_or(false);
@@ -1641,7 +1790,8 @@ void DaoCommandBarView::AddTypedInputSuggestion(const GURL& typed_url,
 
   // Keep a same-origin completion first and the exact address directly below.
   bool keep_completion_first = false;
-  if (typed_url.is_valid() && !experimental && !displayed_rows_.empty() &&
+  if (typed_url.is_valid() && !experimental && !ArcStyleEnabled() &&
+      !displayed_rows_.empty() &&
       displayed_rows_.front().kind == SuggestionRow::Kind::kAutocomplete) {
     const auto& first = visible_matches_[displayed_rows_.front().index];
     keep_completion_first =
@@ -1777,9 +1927,10 @@ bool DaoCommandBarView::IsExactSearchMatch(
 }
 
 std::u16string DaoCommandBarView::GetInlineAutocompletionForResult() const {
-  if (ExperimentalRankingEnabled() || !autocomplete_controller_ ||
-      selection_preview_active_ || suppress_ghost_for_current_query_ ||
-      suggestion_rejected_ || user_input_text_.empty()) {
+  if (ExperimentalRankingEnabled() || ArcStyleEnabled() ||
+      !autocomplete_controller_ || selection_preview_active_ ||
+      suppress_ghost_for_current_query_ || suggestion_rejected_ ||
+      user_input_text_.empty()) {
     return std::u16string();
   }
 
@@ -1877,8 +2028,8 @@ std::u16string DaoCommandBarView::GetSelectionPreviewText() const {
 }
 
 void DaoCommandBarView::UpdateSelectionPreview() {
-  if (ExperimentalRankingEnabled() || selected_index_ < 0 ||
-      selected_index_ >= visible_suggestion_count_) {
+  if (ExperimentalRankingEnabled() || ArcStyleEnabled() ||
+      selected_index_ < 0 || selected_index_ >= visible_suggestion_count_) {
     ClearSelectionPreview(true);
     return;
   }
@@ -2112,6 +2263,7 @@ void DaoCommandBarView::SetUserInputAndInlineAutocompletionForTesting(
   ask_ai_row_index_ = -1;
   visible_matches_.clear();
   open_tab_targets_.clear();
+  arc_tab_matches_.clear();
 
   const std::u16string display_text = user_input + inline_autocompletion;
   updating_textfield_ = true;
@@ -2296,6 +2448,12 @@ void DaoCommandBarView::SetSelectedIndex(int index, bool user_initiated) {
 
 void DaoCommandBarView::ApplySelectedSuggestion() {
   if (user_input_text_.empty()) {
+    const auto* match = GetSelectedVisibleAutocompleteMatch();
+    if (ArcStyleEnabled() && match &&
+        match->type == AutocompleteMatchType::OPEN_TAB) {
+      SwitchToOpenTab(*match);
+      return;
+    }
     Dismiss();
     return;
   }
@@ -2375,14 +2533,18 @@ void DaoCommandBarView::RecordShortcut(const AutocompleteMatch& match) {
 
 tabs::TabHandle DaoCommandBarView::FindOpenTabTarget(
     const AutocompleteMatch& match) const {
-  auto* active_browser = GetLastActiveBrowserWindowInterfaceWithAnyProfile();
+  const bool arc_style = ArcStyleEnabled();
+  auto* active_browser =
+      arc_style ? browser_.get()
+                : GetLastActiveBrowserWindowInterfaceWithAnyProfile();
   auto* active_contents = active_browser
                               ? active_browser->GetTabStripModel()
                                     ->GetActiveWebContents()
                               : nullptr;
   for (auto* candidate : GetAllBrowserWindowInterfaces()) {
     if (candidate->GetProfile() != browser_->GetProfile() ||
-        candidate->IsDeleteScheduled()) {
+        candidate->IsDeleteScheduled() ||
+        (arc_style && !IsArcTabWindow(candidate))) {
       continue;
     }
     auto* model = candidate->GetTabStripModel();
@@ -2391,6 +2553,7 @@ tabs::TabHandle DaoCommandBarView::FindOpenTabTarget(
       auto* contents = tab->GetContents();
       if (contents != active_contents &&
           contents->GetLastCommittedURL() == match.destination_url &&
+          (!arc_style || contents->GetVisibleURL() == match.destination_url) &&
           contents->GetTitle() == match.description) {
         return tab->GetHandle();
       }
@@ -2412,6 +2575,7 @@ void DaoCommandBarView::SwitchToOpenTab(const AutocompleteMatch& match) {
   auto* target_browser = tab ? tab->GetBrowserWindowInterface() : nullptr;
   if (!target_browser || target_browser->IsDeleteScheduled() ||
       target_browser->GetProfile() != browser_->GetProfile() ||
+      (ArcStyleEnabled() && !IsArcTabWindow(target_browser)) ||
       tab->GetContents()->GetVisibleURL() != accepted_match.destination_url) {
     return;
   }
@@ -2420,7 +2584,9 @@ void DaoCommandBarView::SwitchToOpenTab(const AutocompleteMatch& match) {
   if (index < 0) {
     return;
   }
-  RecordShortcut(accepted_match);
+  if (!user_input_text_.empty()) {
+    RecordShortcut(accepted_match);
+  }
   model->ActivateTabAt(index);
   if (target_browser->GetWindow()) {
     target_browser->GetWindow()->Activate();
