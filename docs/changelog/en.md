@@ -4,6 +4,8 @@
 
 ### [Unreleased] Unreleased
 
+### [1.0.148] - 2026-11-30
+
 - Choose how the command bar suggests results. With Arc style, use the new tab shortcut to switch to a recent tab, or type a few letters to find an open tab or a familiar site.
 
 ### [1.0.147] - 2026-11-28
