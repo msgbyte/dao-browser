@@ -7,6 +7,7 @@
 
 class Profile;
 class PrefRegistrySimple;
+class PrefService;
 
 namespace blink::web_pref {
 struct WebPreferences;
@@ -20,6 +21,7 @@ namespace dao::prefs {
 
 void RegisterLocalStatePrefs(PrefRegistrySimple* registry);
 void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry);
+void MigrateCommandBarSuggestionStrategy(PrefService* prefs);
 
 // Global local-state pref controlling the owner-only local MCP endpoint.
 // The service is disabled by default and remains independent of Dao Agent.
@@ -101,12 +103,17 @@ inline constexpr char kDaoForceDarkModeEnabled[] =
     "dao.force_dark_mode_enabled";
 
 // Enables additional Chromium providers, page context, and intent labels.
-// Independent of experimental suggestion ordering; off by default.
+// Independent of the suggestion strategy; off by default.
 inline constexpr char kDaoEnhancedCommandBarSuggestionsEnabled[] =
     "dao.enhanced_command_bar_suggestions_enabled";
 
-// Keeps typed input as the default action and promotes matching open tabs.
-// Off by default; also suppresses automatic completion and selection previews.
+inline constexpr char kDaoCommandBarSuggestionStrategy[] =
+    "dao.command_bar_suggestion_strategy";
+inline constexpr char kCommandBarDefault[] = "default";
+inline constexpr char kCommandBarTypedFirst[] = "typed-first";
+inline constexpr char kCommandBarArc[] = "arc";
+
+// Retained to migrate profiles created before the strategy selector.
 inline constexpr char kDaoExperimentalCommandBarRankingEnabled[] =
     "dao.experimental_command_bar_ranking_enabled";
 

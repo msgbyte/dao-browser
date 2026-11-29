@@ -44,6 +44,8 @@ void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry) {
   registry->RegisterBooleanPref(kDaoForceDarkModeEnabled, false);
   registry->RegisterBooleanPref(kDaoEnhancedCommandBarSuggestionsEnabled,
                                 false);
+  registry->RegisterStringPref(kDaoCommandBarSuggestionStrategy,
+                               kCommandBarDefault);
   registry->RegisterBooleanPref(kDaoExperimentalCommandBarRankingEnabled,
                                 false);
   registry->RegisterBooleanPref(kDaoCommandBarCommandModeEnabled, false);
@@ -54,6 +56,17 @@ void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry) {
   registry->RegisterBooleanPref(kDaoDreamWeeklyEnabled, false);
   registry->RegisterBooleanPref(kDaoDreamDebug, false);
   registry->RegisterListPref(kDaoDreamExcludedDomains);
+}
+
+void MigrateCommandBarSuggestionStrategy(PrefService* prefs) {
+  if (!prefs->GetUserPrefValue(kDaoExperimentalCommandBarRankingEnabled)) {
+    return;
+  }
+  if (!prefs->GetUserPrefValue(kDaoCommandBarSuggestionStrategy) &&
+      prefs->GetBoolean(kDaoExperimentalCommandBarRankingEnabled)) {
+    prefs->SetString(kDaoCommandBarSuggestionStrategy, kCommandBarTypedFirst);
+  }
+  prefs->ClearPref(kDaoExperimentalCommandBarRankingEnabled);
 }
 
 }  // namespace dao::prefs
