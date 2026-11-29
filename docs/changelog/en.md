@@ -5,6 +5,9 @@
 ### [Unreleased] Unreleased
 
 - Choose how the command bar suggests results. With Arc style, use the new tab shortcut to switch to a recent tab, or type a few letters to find an open tab or a familiar site.
+
+### [1.0.147] - 2026-11-28
+
 - On Windows, a small window shows update progress until Dao reopens, even if it is already running in the background. If installation or reopening fails, the window shows the error and lets you retry.
 - The AI Agent uses less memory when reading a few lines from a large workspace file.
 - Switching tabs takes less processing time when many open tabs have site icons.
