@@ -10,11 +10,12 @@ index 836cc56f67cc..61446d103d9a 100644
  #include "components/custom_handlers/protocol_handler_registry.h"
  #include "components/lens/buildflags.h"
  #include "components/lens/lens_overlay_invocation_source.h"
-@@ -663,6 +664,15 @@ class RenderViewContextMenu
+@@ -663,6 +664,16 @@ class RenderViewContextMenu
    // out if the tab navigated while the menu was open.
    const content::WeakDocumentPtr source_document_at_menu_open_;
  
 +  // Dao: QR code decode pipeline for the image context menu.
++  content::RenderFrameHost* GetActiveQrSourceFrame() const;
 +  void ExecuteDecodeQrCode();
 +  void OnQrBitmapReceived(
 +      mojo::AssociatedRemote<chrome::mojom::ChromeRenderFrame>

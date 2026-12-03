@@ -82,15 +82,22 @@ index b55c138d48f3..15f38746ee0a 100644
    }
  #endif
  }
-@@ -6249,3 +6265,57 @@ GURL RenderViewContextMenu::GetIndigoReplacementImageURL() const {
+@@ -6249,3 +6265,70 @@ GURL RenderViewContextMenu::GetIndigoReplacementImageURL() const {
    std::optional<IndigoReplacementInfo> info = GetIndigoReplacementInfo();
    return info ? info->image_url : GURL();
  }
 +
++content::RenderFrameHost* RenderViewContextMenu::GetActiveQrSourceFrame() const {
++  auto* frame = source_document_at_menu_open_.AsRenderFrameHostIfValid();
++  if (!frame || !frame->IsActive() || !frame->GetPage().IsPrimary()) {
++    return nullptr;
++  }
++  return frame;
++}
++
 +void RenderViewContextMenu::ExecuteDecodeQrCode() {
-+  content::RenderFrameHost* rfh = GetRenderFrameHost();
++  auto* rfh = GetActiveQrSourceFrame();
 +  if (!rfh) {
-+    ShowDaoToast(l10n_util::GetStringUTF16(IDS_DAO_QR_NO_CODE_FOUND));
 +    return;
 +  }
 +  mojo::AssociatedRemote<chrome::mojom::ChromeRenderFrame> chrome_render_frame;
@@ -105,6 +112,9 @@ index b55c138d48f3..15f38746ee0a 100644
 +    mojo::AssociatedRemote<chrome::mojom::ChromeRenderFrame>
 +        /*kept_alive*/,
 +    const SkBitmap& bitmap) {
++  if (!GetActiveQrSourceFrame()) {
++    return;
++  }
 +  if (bitmap.drawsNothing()) {
 +    ShowDaoToast(l10n_util::GetStringUTF16(IDS_DAO_QR_NO_CODE_FOUND));
 +    return;
@@ -115,6 +125,9 @@ index b55c138d48f3..15f38746ee0a 100644
 +}
 +
 +void RenderViewContextMenu::OnQrDecoded(dao::DecodedQrCodes results) {
++  if (!GetActiveQrSourceFrame()) {
++    return;
++  }
 +  if (results.empty()) {
 +    ShowDaoToast(l10n_util::GetStringUTF16(IDS_DAO_QR_NO_CODE_FOUND));
 +    return;

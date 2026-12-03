@@ -1671,7 +1671,9 @@ Lightweight window form factor for popups / mini-tools.
 - **App controller** — `app_controller_mac.mm.patch` (validate + execute commands when no browser window exists)
 - **IDC_\* command IDs** — `chrome/app/chrome_command_ids.h.patch` reserves
   `34090–34095` for the six Dao commands. QR decoding uses local context-menu
-  UMA bucket 172 with sentinel 173; both tables require collision checks
+  UMA bucket 172 with sentinel 173. Check both tables for collisions on upgrade.
+  Decode results and failure messages appear
+  only while the originating document is active in the primary page.
 - **Command handling** — `browser_command_controller.cc.patch` + `browser_commands.cc.patch`
 - Adding a new `IDC_*` requires keeping its declaration, shortcut/menu wiring,
   and command-controller handling synchronized.
