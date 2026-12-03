@@ -10,6 +10,7 @@
 - In a narrow window, you can scroll the Settings navigation horizontally. After a search, the arrow keys move between matching sections.
 - External AI tools can list the tabs in an approved task space, including a task started without your sign-ins.
 - Keeping a page from a task started without your sign-ins now saves the correct tab in AI results when your window has pinned tabs.
+- Importing tabs now reports an error when the saved session is damaged or only an encrypted copy is available.
 
 ### [1.0.148] - 2026-11-30
 

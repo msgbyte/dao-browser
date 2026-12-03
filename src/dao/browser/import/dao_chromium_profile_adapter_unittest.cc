@@ -4,20 +4,31 @@
 
 #include "dao/browser/import/dao_chromium_profile_adapter.h"
 
+#include <algorithm>
 #include <string>
 #include <string_view>
 #include <utility>
 
+#include "base/base_paths.h"
 #include "base/files/file_util.h"
 #include "base/files/scoped_temp_dir.h"
 #include "base/functional/callback_helpers.h"
 #include "base/strings/string_view_util.h"
 #include "base/task/single_thread_task_runner.h"
+#include "base/test/run_until.h"
+#include "base/test/scoped_path_override.h"
 #include "base/test/task_environment.h"
+#include "base/test/test_future.h"
+#include "base/threading/thread_restrictions.h"
+#include "build/build_config.h"
+#include "chrome/test/base/in_process_browser_test.h"
 #include "components/sessions/core/command_storage_backend.h"
 #include "components/sessions/core/serialized_navigation_entry.h"
 #include "components/sessions/core/session_service_commands.h"
 #include "components/sessions/core/session_types.h"
+#include "content/public/test/browser_test.h"
+#include "dao/browser/import/dao_migration_service.h"
+#include "dao/browser/import/dao_migration_service_factory.h"
 #include "sql/database.h"
 #include "sql/statement.h"
 #include "sql/test/test_helpers.h"
@@ -131,6 +142,93 @@ TEST(DaoChromiumProfileAdapterTest, ReadsSavedSessionWithoutRotatingItAway) {
   EXPECT_EQ(u"Saved tab", batch.records[0].title);
   EXPECT_EQ(1u, adapter.CountCandidates(DataCategory::kTabs));
 }
+
+#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC)
+using DaoMigrationSessionBrowserTest = InProcessBrowserTest;
+
+IN_PROC_BROWSER_TEST_F(DaoMigrationSessionBrowserTest,
+                       CountsAndImportsOnlyReadableTabSessions) {
+  base::ScopedAllowBlockingForTesting allow_blocking;
+  base::ScopedTempDir app_data;
+  ASSERT_TRUE(app_data.CreateUniqueTempDir());
+#if BUILDFLAG(IS_WIN)
+  base::ScopedPathOverride override_app_data(base::DIR_LOCAL_APP_DATA,
+                                            app_data.GetPath());
+  const auto root = app_data.GetPath().AppendASCII("Google/Chrome/User Data");
+#else
+  base::ScopedPathOverride override_app_data(base::DIR_APP_DATA,
+                                            app_data.GetPath());
+  const auto root = app_data.GetPath().AppendASCII("Google/Chrome");
+#endif
+  const auto profile = root.AppendASCII("Default");
+  ASSERT_TRUE(base::CreateDirectory(profile));
+  ASSERT_TRUE(base::WriteFile(root.AppendASCII("Local State"),
+                              R"({"profile":{"info_cache":{"Default":{}}}})"));
+  auto* service = DaoMigrationServiceFactory::GetForProfile(GetProfile());
+  base::test::TestFuture<std::vector<SourceProfile>> detected;
+  service->DetectSources(detected.GetCallback());
+  const auto& sources = detected.Get();
+  const auto source = std::ranges::find(sources, SourceKind::kChrome,
+                                        &SourceProfile::kind);
+  ASSERT_NE(sources.end(), source);
+
+  auto check_import = [&](std::optional<uint64_t> count,
+                          CategoryPhase expected_phase, uint64_t imported) {
+    base::test::TestFuture<std::optional<uint64_t>> counted;
+    service->CountSourceItems(source->id, DataCategory::kTabs,
+                              counted.GetCallback());
+    EXPECT_EQ(count, counted.Get());
+    ASSERT_TRUE(service->Start(source->id, {DataCategory::kTabs}));
+    ASSERT_TRUE(base::test::RunUntil([&] {
+      return IsTerminalPhase(service->GetState()->category_states.front().phase);
+    }));
+    const auto state = service->GetState()->category_states.front();
+    EXPECT_EQ(expected_phase, state.phase);
+    EXPECT_EQ(imported, state.result.imported);
+    if (expected_phase == CategoryPhase::kFailed) {
+      EXPECT_EQ("session_read_failed", state.error_code);
+    }
+  };
+  check_import(0, CategoryPhase::kSucceeded, 0);
+
+  const auto encrypted = profile.AppendASCII("Sessions_Encrypted");
+  ASSERT_TRUE(base::CreateDirectory(encrypted));
+  ASSERT_TRUE(base::WriteFile(encrypted.AppendASCII("Tabs_10"), "closed tabs"));
+  ASSERT_TRUE(base::WriteFile(encrypted.AppendASCII("Session_backup"), "junk"));
+  check_import(0, CategoryPhase::kSucceeded, 0);
+  ASSERT_TRUE(base::WriteFile(encrypted.AppendASCII("Session_11"), "opaque"));
+  check_import(std::nullopt, CategoryPhase::kFailed, 0);
+  ASSERT_TRUE(base::CreateDirectory(profile.AppendASCII("Sessions")));
+  check_import(std::nullopt, CategoryPhase::kFailed, 0);
+
+  const auto window = SessionID::NewUnique();
+  const auto tab = SessionID::NewUnique();
+  sessions::SerializedNavigationEntry navigation;
+  navigation.set_index(0);
+  navigation.set_virtual_url(GURL("https://import.example/"));
+  auto save_session = [&](bool corrupt) {
+    std::vector<std::unique_ptr<sessions::SessionCommand>> commands;
+    commands.push_back(std::make_unique<sessions::SessionCommand>(132, 0));
+    commands.push_back(sessions::CreateSetWindowTypeCommand(
+        window, sessions::SessionWindow::TYPE_NORMAL));
+    commands.push_back(sessions::CreateSetTabWindowCommand(window, tab));
+    commands.push_back(
+        sessions::CreateUpdateTabNavigationCommand(tab, navigation));
+    if (corrupt) {
+      // SetTabWindow needs two IDs. The command framing itself is intact.
+      commands.push_back(std::make_unique<sessions::SessionCommand>(0, 0));
+    }
+    auto backend = base::MakeRefCounted<sessions::CommandStorageBackend>(
+        base::SingleThreadTaskRunner::GetCurrentDefault(), profile,
+        sessions::CommandStorageManager::SessionType::kSessionRestore, nullptr);
+    backend->AppendCommands(std::move(commands), true, base::DoNothing());
+  };
+  save_session(true);
+  check_import(std::nullopt, CategoryPhase::kFailed, 0);
+  save_session(false);
+  check_import(1, CategoryPhase::kSucceeded, 1);
+}
+#endif
 
 TEST(DaoChromiumProfileAdapterTest, DistinguishesMissingAndTruncatedSessions) {
   base::test::TaskEnvironment task_environment;

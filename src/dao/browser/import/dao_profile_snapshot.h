@@ -45,6 +45,7 @@ struct SnapshotRequest {
   std::vector<base::FilePath> optional_relative_paths;
   scoped_refptr<SnapshotCancellationFlag> cancellation;
   bool include_sqlite_sidecars = false;
+  bool include_tab_sessions = false;
   int max_attempts = 3;
 };
 

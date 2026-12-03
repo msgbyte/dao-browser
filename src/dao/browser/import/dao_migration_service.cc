@@ -388,8 +388,6 @@ DaoMigrationService::ReadSnapshot(DataCategory category, SourceKind source_kind,
     break;
   case DataCategory::kTabs:
     result.tab_commands = adapter.ReadTabCommands();
-    result.success = result.tab_commands.success;
-    result.error_code = result.tab_commands.error_code;
     break;
   case DataCategory::kExtensions:
     copy_batch(adapter.ReadExtensions());
@@ -425,7 +423,7 @@ DaoMigrationService::BuildSnapshotRequest(DataCategory category,
     request.include_sqlite_sidecars = true;
     break;
   case DataCategory::kTabs:
-    request.relative_paths = {base::FilePath(FILE_PATH_LITERAL("Sessions"))};
+    request.include_tab_sessions = true;
     break;
   case DataCategory::kExtensions:
     request.relative_paths = {base::FilePath(FILE_PATH_LITERAL("Preferences"))};
@@ -611,14 +609,7 @@ void DaoMigrationService::OnSnapshotReady(DataCategory category,
     return;
   }
   if (!snapshot.success) {
-    if (category == DataCategory::kTabs &&
-        snapshot.error_code == "source_missing") {
-      job_->AdvanceCategory(category, CategoryPhase::kReading);
-      job_->AdvanceCategory(category, CategoryPhase::kWriting);
-      job_->CompleteCategory(category, CategoryResult());
-    } else {
-      job_->FailCategory(category, std::move(snapshot.error_code));
-    }
+    job_->FailCategory(category, std::move(snapshot.error_code));
     NotifyObservers();
     ProcessNextCategory();
     return;
@@ -645,18 +636,24 @@ void DaoMigrationService::OnReadComplete(DataCategory category,
   if (!job_ || job_->IsTerminal()) {
     return;
   }
+  if (category == DataCategory::kTabs) {
+    auto tabs = DaoChromiumProfileAdapter::RestoreTabs(
+        std::move(result.tab_commands));
+    const bool prepare_destination = tabs.success && !tabs.records.empty();
+    result.success = tabs.success;
+    result.error_code = std::move(tabs.error_code);
+    result.records = std::move(tabs.records);
+    if (prepare_destination) {
+      target_->PrepareTabImport(
+          base::BindOnce(&DaoMigrationService::OnTabImportPrepared,
+                         weak_ptr_factory_.GetWeakPtr(), std::move(result)));
+      return;
+    }
+  }
   if (!result.success) {
     job_->FailCategory(category, std::move(result.error_code));
     NotifyObservers();
     ProcessNextCategory();
-    return;
-  }
-  if (category == DataCategory::kTabs) {
-    result.records = DaoChromiumProfileAdapter::RestoreTabs(
-                         std::move(result.tab_commands)).records;
-    target_->PrepareTabImport(
-        base::BindOnce(&DaoMigrationService::OnTabImportPrepared,
-                       weak_ptr_factory_.GetWeakPtr(), std::move(result)));
     return;
   }
   BeginWriting(category, std::move(result));

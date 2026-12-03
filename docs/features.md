@@ -1566,7 +1566,9 @@ macOS-style floating control center panel bundling extensions and utilities.
   thread to preserve Chromium's global session-ID ownership. Tab import keeps
   standard tab/window, navigation, pin, and closure commands while ignoring
   unrelated metadata, including Edge-specific commands that would otherwise
-  stop Chromium's restore parser and incorrectly report zero tabs.
+  stop Chromium's restore parser and incorrectly report zero tabs. A profile
+  with no saved session has zero tabs. For a corrupt session or an encrypted-only
+  session, the count is unavailable and the tab category reports a read failure.
   Windows session files locked by a running
   source browser require fully quitting that browser; the completion page
   explains this and offers a retry. Temporary snapshots are deleted with the category operation. Cleanup

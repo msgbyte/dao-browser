@@ -14,6 +14,9 @@
 #include "base/functional/bind.h"
 #include "base/notreached.h"
 #include "base/task/thread_pool.h"
+#include "base/time/time.h"
+#include "components/sessions/core/command_storage_backend.h"
+#include "components/sessions/core/session_constants.h"
 
 namespace dao::import {
 namespace {
@@ -123,6 +126,37 @@ std::string ErrorCodeForOutcome(CopyOutcome outcome) {
   NOTREACHED();
 }
 
+std::string AppendTabSessionPaths(const base::FilePath& profile,
+                                  std::vector<base::FilePath>& paths) {
+  const size_t initial_size = paths.size();
+  for (auto directory : {sessions::kSessionsDirectory,
+                         sessions::kEncryptedSessionsDirectory}) {
+    base::FileEnumerator files(
+        profile.Append(directory), false, base::FileEnumerator::FILES,
+        FILE_PATH_LITERAL("Session_*"),
+        base::FileEnumerator::FolderSearchPolicy::ALL,
+        base::FileEnumerator::ErrorPolicy::STOP_ENUMERATION);
+    for (auto file = files.Next(); !file.empty(); file = files.Next()) {
+      base::Time timestamp;
+      if (!sessions::CommandStorageBackend::TimestampFromPath(file, timestamp)) {
+        continue;
+      }
+      if (directory == sessions::kEncryptedSessionsDirectory) {
+        return "session_read_failed";
+      }
+      paths.push_back(base::FilePath(directory).Append(file.BaseName()));
+    }
+    if (files.GetError() != base::File::FILE_OK &&
+        files.GetError() != base::File::FILE_ERROR_NOT_FOUND) {
+      return "session_read_failed";
+    }
+    if (paths.size() != initial_size) {
+      return {};
+    }
+  }
+  return base::DirectoryExists(profile) ? "" : "source_missing";
+}
+
 }  // namespace
 
 SnapshotCancellationFlag::SnapshotCancellationFlag() = default;
@@ -172,6 +206,13 @@ SnapshotResult DaoProfileSnapshot::CreateOnBlockingThread(
   if (request.cancellation && request.cancellation->IsCancelled()) {
     result.error_code = "cancelled";
     return result;
+  }
+  if (request.include_tab_sessions) {
+    result.error_code =
+        AppendTabSessionPaths(request.source_profile, request.relative_paths);
+    if (!result.error_code.empty()) {
+      return result;
+    }
   }
 
   SnapshotResult::TempDirPtr temp_dir(

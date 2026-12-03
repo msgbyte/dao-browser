@@ -284,9 +284,12 @@ ReadBatch<TabEntry> DaoChromiumProfileAdapter::RestoreTabs(TabCommands commands)
   SessionID active_window = SessionID::InvalidValue();
   std::string platform_session_id;
   std::set<SessionID> discarded_windows;
-  sessions::RestoreSessionFromCommands(commands.records, &windows,
-                                       &active_window, &platform_session_id,
-                                       &discarded_windows);
+  if (sessions::RestoreSessionFromCommands(commands.records, &windows,
+                                           &active_window, &platform_session_id,
+                                           &discarded_windows) ==
+      sessions::SessionReplayResult::kCorruptedCommand) {
+    return ReadFailure<TabEntry>("session_read_failed");
+  }
 
   ReadBatch<TabEntry> batch;
   batch.success = true;
