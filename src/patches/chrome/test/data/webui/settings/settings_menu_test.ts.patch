@@ -3,14 +3,16 @@ diff --git a/chrome/test/data/webui/settings/settings_menu_test.ts b/chrome/test
 +++ b/chrome/test/data/webui/settings/settings_menu_test.ts
 @@ -8,7 +8,7 @@
  import {flush} from 'chrome://resources/polymer/v3_0/polymer/polymer_bundled.min.js';
- import type {SettingsMenuElement, SettingsRoutes} from 'chrome://settings/settings.js';
- import {AutofillSettingsReferrer, resetRouterForTesting, loadTimeData, MetricsBrowserProxyImpl, resetPageVisibilityForTesting, Router} from 'chrome://settings/settings.js';
+-import type {SettingsMenuElement, SettingsRoutes} from 'chrome://settings/settings.js';
+-import {AutofillSettingsReferrer, resetRouterForTesting, loadTimeData, MetricsBrowserProxyImpl, resetPageVisibilityForTesting, Router} from 'chrome://settings/settings.js';
++import type {SettingsMenuElement, SettingsRoutes} from '//settings/settings.js';
++import {AutofillSettingsReferrer, resetRouterForTesting, loadTimeData, MetricsBrowserProxyImpl, resetPageVisibilityForTesting, Router} from '//settings/settings.js';
 -import {assertEquals, assertFalse, assertTrue} from 'chrome://webui-test/chai_assert.js';
 +import {assertDeepEquals, assertEquals, assertFalse, assertTrue} from 'chrome://webui-test/chai_assert.js';
  import {isVisible, microtasksFinished} from 'chrome://webui-test/test_util.js';
  import {flushTasks} from 'chrome://webui-test/polymer_test_util.js';
  import {eventToPromise} from 'chrome://webui-test/test_util.js';
-@@ -40,58 +40,90 @@
+@@ -40,58 +40,100 @@
      resetPageVisibilityForTesting();
    });
  
@@ -24,15 +26,26 @@ diff --git a/chrome/test/data/webui/settings/settings_menu_test.ts b/chrome/test
 +    const anchors =
 +        Array.from(settingsMenu.shadowRoot!.querySelectorAll('a'));
 +    assertDeepEquals([
-+      '/dao', '/agent', '/people', '/autofill', '/privacy', '/performance', '/ai',
-+      '/appearance', '/search', '/defaultBrowser', '/onStartup', '/languages',
-+      '/downloads', '/accessibility', '/system', '/reset',
++      '/dao', '/agent',
++      // <if expr="is_macosx or is_win">
++      '/localAgents',
++      // </if>
++      '/people', '/autofill', '/privacy', '/performance', '/ai',
++      '/appearance', '/search',
++      // <if expr="not is_chromeos">
++      '/defaultBrowser',
++      // </if>
++      '/onStartup', '/languages', '/downloads', '/accessibility',
++      // <if expr="not is_chromeos">
++      '/system',
++      // </if>
++      '/reset',
 +      'dao://extensions', '/help',
 +    ], anchors.map(item => item.getAttribute('href')));
 +
 +    const sectionItems = settingsMenu.shadowRoot!.querySelectorAll<HTMLElement>(
 +        '#menu > a[data-section]');
-+    assertEquals(16, sectionItems.length);
++    assertEquals(anchors.length - 2, sectionItems.length);
 +    for (const item of sectionItems) {
 +      assertEquals(settingsMenu.$.menu, item.parentElement);
 +    }
@@ -86,8 +99,10 @@ diff --git a/chrome/test/data/webui/settings/settings_menu_test.ts b/chrome/test
 +  test('searchFiltersMenuAndClearsHiddenSelection', function() {
 +    const searchVisibleIds = () =>
 +        Array.from(settingsMenu.shadowRoot!.querySelectorAll<HTMLElement>(
-+            'a[data-section]:not([hidden-by-search])'))
++            'a[data-section]'))
++            .filter(item => isVisible(item))
 +            .map(item => item.dataset['section']);
++    const unfilteredIds = searchVisibleIds();
 +
 +    settingsMenu.setActiveSection('privacy');
 +    settingsMenu.setSearchResultSections(
@@ -100,7 +115,7 @@ diff --git a/chrome/test/data/webui/settings/settings_menu_test.ts b/chrome/test
 +    assertFalse(!!settingsMenu.$.menu.selected);
 +
 +    settingsMenu.setSearchResultSections('', []);
-     assertEquals(
+-    assertEquals(
 -        urlParams.toString(),
 -        Router.getInstance().getQueryParameters().toString());
 -
@@ -146,13 +161,11 @@ diff --git a/chrome/test/data/webui/settings/settings_menu_test.ts b/chrome/test
 -    Router.getInstance().navigateTo(routes.BASIC);
 -    await microtasksFinished();
 -    assertFalse(!!selector.selected);
-+        16,
-+        settingsMenu.shadowRoot!.querySelectorAll(
-+            'a[data-section]:not([hidden-by-search])').length);
++    assertDeepEquals(unfilteredIds, searchVisibleIds());
    });
  
    test('noExperimental', async function() {
-@@ -105,24 +137,19 @@
+@@ -105,24 +147,19 @@
      assertFalse(isVisible(entry));
    });
  
@@ -184,7 +197,7 @@ diff --git a/chrome/test/data/webui/settings/settings_menu_test.ts b/chrome/test
    });
  
    test('pageVisibility', function() {
-@@ -168,10 +195,8 @@
+@@ -168,10 +205,8 @@
      assertPagesHidden(true);
    });
  
@@ -197,7 +210,7 @@ diff --git a/chrome/test/data/webui/settings/settings_menu_test.ts b/chrome/test
      resetRouterForTesting();
      createSettingsMenu();
      await microtasksFinished();
-@@ -179,45 +204,37 @@
+@@ -179,45 +214,37 @@
      const entry =
          settingsMenu.shadowRoot!.querySelector<HTMLElement>('a[href=\'/ai\']');
      assertTrue(!!entry);
@@ -261,7 +274,7 @@ diff --git a/chrome/test/data/webui/settings/settings_menu_test.ts b/chrome/test
    });
  
    test('navMenuItemClickActions', async function() {
-@@ -315,13 +332,27 @@
+@@ -315,13 +342,27 @@
        const navItem = settingsMenu.shadowRoot!.querySelector<HTMLElement>(
            testCase.selector);
        assertTrue(!!navItem);

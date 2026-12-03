@@ -18,7 +18,7 @@ diff --git a/chrome/browser/resources/settings/settings_menu/settings_menu.ts b/
  
  import {getTemplate} from './settings_menu.html.js';
  
-@@ -101,19 +100,7 @@
+@@ -108,61 +107,77 @@
    }
  
    override currentRouteChanged(newRoute: Route) {
@@ -39,7 +39,11 @@ diff --git a/chrome/browser/resources/settings/settings_menu/settings_menu.ts b/
    }
  
    focusFirstItem() {
-@@ -124,38 +111,65 @@
+     const firstFocusableItem = this.shadowRoot!.querySelector<HTMLElement>(
+-        '[role=menuitem]:not([hidden])');
++        '[role=menuitem]:not([hidden]):not([disabled])');
+     if (firstFocusableItem) {
+       firstFocusableItem.focus();
      }
    }
  
@@ -48,7 +52,7 @@ diff --git a/chrome/browser/resources/settings/settings_menu/settings_menu.ts b/
 +    const sectionItem = this.shadowRoot!.querySelector(
 +        `a[data-section="${escapedSection}"]`);
 +    this.$.menu.selected =
-+        sectionItem && !sectionItem.hasAttribute('hidden-by-search') ?
++        sectionItem && !sectionItem.hasAttribute('disabled') ?
 +        section : '';
 +  }
 +
@@ -59,8 +63,9 @@ diff --git a/chrome/browser/resources/settings/settings_menu/settings_menu.ts b/
 +    for (const item of this.shadowRoot!.querySelectorAll<HTMLElement>(
 +             'a[data-section]')) {
 +      const section = item.dataset['section'];
++      // cr-menu-selector skips disabled items during keyboard navigation.
 +      item.toggleAttribute(
-+          'hidden-by-search',
++          'disabled',
 +          searchActive && (!section || !matchingSections.has(section)));
 +    }
 +

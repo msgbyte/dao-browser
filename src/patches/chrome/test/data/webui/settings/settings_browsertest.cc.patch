@@ -1,7 +1,7 @@
 diff --git a/chrome/test/data/webui/settings/settings_browsertest.cc b/chrome/test/data/webui/settings/settings_browsertest.cc
 --- a/chrome/test/data/webui/settings/settings_browsertest.cc
 +++ b/chrome/test/data/webui/settings/settings_browsertest.cc
-@@ -194,6 +194,22 @@ IN_PROC_BROWSER_TEST_F(SettingsTest, DownloadsPage) {
+@@ -194,6 +194,22 @@
    RunTest("settings/downloads_page_test.js", "mocha.run()");
  }
  
@@ -24,7 +24,7 @@ diff --git a/chrome/test/data/webui/settings/settings_browsertest.cc b/chrome/te
  IN_PROC_BROWSER_TEST_F(SettingsTest, DropdownMenu) {
    RunTest("settings/dropdown_menu_test.js", "mocha.run()");
  }
-@@ -320,7 +336,8 @@ IN_PROC_BROWSER_TEST_F(SettingsTest, DISABLED_MainPage) {
+@@ -320,7 +336,8 @@
  #define MAYBE_SettingsMain SettingsMain
  #endif
  IN_PROC_BROWSER_TEST_F(SettingsTest, MAYBE_SettingsMain) {
@@ -34,7 +34,7 @@ diff --git a/chrome/test/data/webui/settings/settings_browsertest.cc b/chrome/te
  }
  
  #if BUILDFLAG(GOOGLE_CHROME_BRANDING) && !BUILDFLAG(IS_CHROMEOS)
-@@ -537,12 +554,13 @@ IN_PROC_BROWSER_TEST_F(SettingsTest, GmailOtpDisclaimerDialog) {
+@@ -537,12 +554,13 @@
  }
  
  IN_PROC_BROWSER_TEST_F(SettingsTest, WebuiRefresh2026) {
@@ -51,3 +51,13 @@ diff --git a/chrome/test/data/webui/settings/settings_browsertest.cc b/chrome/te
  }
  
  IN_PROC_BROWSER_TEST_F(SettingsTest, ActiveTimer) {
+@@ -1215,8 +1233,8 @@
+           "mocha.run()");
+ }
+ 
+ IN_PROC_BROWSER_TEST_F(SettingsTest, SettingsMenu) {
+-  RunTest("settings/settings_menu_test.js", "mocha.run()");
++  RunTestWithoutTestLoader("settings/settings_menu_test.js", "mocha.run()");
+ }
+ 
+ IN_PROC_BROWSER_TEST_F(SettingsTest, SettingsRadioGroup) {

@@ -1,5 +1,5 @@
 diff --git a/chrome/browser/resources/settings/settings_menu/settings_menu.html b/chrome/browser/resources/settings/settings_menu/settings_menu.html
-index 0d30190f42bf..a7d1d909394e 100644
+index 0d30190f42bf..bdb7829f5f25 100644
 --- a/chrome/browser/resources/settings/settings_menu/settings_menu.html
 +++ b/chrome/browser/resources/settings/settings_menu/settings_menu.html
 @@ -64,13 +64,99 @@
@@ -43,7 +43,7 @@ index 0d30190f42bf..a7d1d909394e 100644
 +        outline: none;
 +      }
 +
-+      .cr-nav-menu-item[hidden-by-search],
++      .cr-nav-menu-item[disabled],
 +      :host([search-active]) .dao-settings-menu-label,
 +      :host([search-active]) .menu-separator {
 +        display: none;

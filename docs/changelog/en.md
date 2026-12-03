@@ -7,6 +7,7 @@
 - Updated the browser engine to Chromium 156.0.8078.129.
 - Opening the same page again from a finished or stopped AI task now returns to its existing tab.
 - The Settings overview now leaves consistent space between sections and above the section you select in the table of contents.
+- In a narrow window, you can scroll the Settings navigation horizontally. After a search, the arrow keys move between matching sections.
 
 ### [1.0.148] - 2026-11-30
 

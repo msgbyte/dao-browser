@@ -72,6 +72,7 @@ try {
         const main = ui?.$?.main;
         const container = ui?.$?.container;
         const index = main?.shadowRoot.querySelector('settings-dao-agent-page-index');
+        const menu = ui?.$?.leftMenu;
         ${body}
       })()`, awaitPromise: true, returnByValue: true,
     });
@@ -84,12 +85,49 @@ try {
     await new Promise(requestAnimationFrame);
     return container.scrollTop;
   `);
-  await send('Emulation.setDeviceMetricsOverride', {
-    width: 1280, height: 800, deviceScaleFactor: 1, mobile: false,
+  const resize = width => send('Emulation.setDeviceMetricsOverride', {
+    width, height: 800, deviceScaleFactor: 1, mobile: false,
   });
+  await resize(1280);
   await send('Page.navigate', {url: 'dao://settings/'});
   await until(() => ui('return !!index?.$?.viewManager;'), 'Settings overview');
   await settle();
+
+  for (const width of [760, 600]) {
+    await resize(width);
+    await settle();
+    const {x, y, deltaX, reachable} = await ui(`
+      menu.scrollLeft = 0;
+      const rect = menu.shadowRoot.getElementById('dao').getBoundingClientRect();
+      const x = rect.x + rect.width / 2, y = rect.y + rect.height / 2;
+      return {x, y, deltaX: getComputedStyle(menu).direction === 'rtl' ? -250 : 250,
+        reachable: ui.shadowRoot.elementFromPoint(x, y) === menu};
+    `);
+    assert(reachable, `Navigation must be reachable at ${width}px`);
+    await send('Input.dispatchMouseEvent',
+        {type: 'mouseWheel', x, y, deltaX, deltaY: 0});
+    await until(() => ui('return menu.scrollLeft !== 0;'),
+        `Horizontal navigation scroll at ${width}px`);
+  }
+  console.log('PASS: narrow settings navigation receives horizontal wheel input');
+  await resize(1280);
+
+  await ui(`
+    menu.setSearchResultSections('query', ['dao', 'downloads']);
+    menu.shadowRoot.getElementById('dao').focus();
+  `);
+  for (const [key, code, expected] of [
+    ['ArrowDown', 40, 'downloads'], ['ArrowUp', 38, 'dao'],
+  ]) {
+    for (const type of ['rawKeyDown', 'keyUp']) {
+      await send('Input.dispatchKeyEvent',
+          {type, key, code: key, windowsVirtualKeyCode: code});
+    }
+    assert.equal(await ui('return menu.shadowRoot.activeElement?.id;'), expected,
+        `${key} must skip filtered settings sections`);
+  }
+  await ui("menu.setSearchResultSections('', []);");
+  console.log('PASS: keyboard navigation between filtered settings sections');
 
   for (let visit = 0; visit < 2; visit++) {
     const overviewScroll = await ui(`
