@@ -52,6 +52,7 @@ Do this **before** touching the version number.
    `npm run rebuild` and walk [`feature-checklist.md`](feature-checklist.md) end-to-end.
    Anything already broken is not the rebase's fault — but you must know that now, not
    later. Screenshot the working sidebar / PiP / agent / command bar for visual reference.
+   [Chromium 156 full-window reference on macOS arm64](screenshots/chromium-156-macos-arm64.png).
 
 2. **Pick the target Chromium tag.** Prefer a stable channel tag (`git ls-remote` the
    Chromium repo, or check https://chromiumdash.appspot.com/releases). Note the milestone
