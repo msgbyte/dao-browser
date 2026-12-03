@@ -545,6 +545,7 @@ base::ListValue DaoAgentSpace::SerializeTabs() const {
     auto opened_by = opened_by_.find(tab_id);
     list.Append(base::DictValue()
                     .Set("tab_id", tab_id)
+                    .Set("index", static_cast<int>(list.size()))
                     .Set("url", contents->GetVisibleURL().spec())
                     .Set("title", base::UTF16ToUTF8(contents->GetTitle()))
                     .Set("active", tab == active)

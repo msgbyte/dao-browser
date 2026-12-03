@@ -8,6 +8,8 @@
 - Opening the same page again from a finished or stopped AI task now returns to its existing tab.
 - The Settings overview now leaves consistent space between sections and above the section you select in the table of contents.
 - In a narrow window, you can scroll the Settings navigation horizontally. After a search, the arrow keys move between matching sections.
+- External AI tools can list the tabs in an approved task space, including a task started without your sign-ins.
+- Keeping a page from a task started without your sign-ins now saves the correct tab in AI results when your window has pinned tabs.
 
 ### [1.0.148] - 2026-11-30
 

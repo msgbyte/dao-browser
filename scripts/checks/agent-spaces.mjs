@@ -309,6 +309,43 @@ try {
   assert.equal(finished.code, 0, finished.err);
   assert.equal(JSON.parse(finished.out).data.closed, true);
   console.log('PASS finish_space');
+
+  const pinnedUrl = origin + '/pinned';
+  const resultUrl = origin + '/result';
+  const opened = await fetch(`http://127.0.0.1:${port}/json/new?${encodeURIComponent(pinnedUrl)}`,
+                             {method: 'PUT'});
+  assert.ok(opened.ok);
+  const sidebarTab = (collection, url) => evaluate(sidebarSend,
+      `document.querySelector('dao-sidebar-app')?.${collection}?.find(t => t.url === ${JSON.stringify(url)})`);
+  const regular = await until(() => sidebarTab('unpinnedTabs_', pinnedUrl), 'regular tab');
+  await evaluate(sidebarSend, `chrome.send('pinTab', [${regular.index}])`);
+  const pin = await until(() => sidebarTab('pinnedTabs_', pinnedUrl), 'pinned tab');
+
+  const clean = await runCli(['call', 'create_space',
+    JSON.stringify({name: 'Clean result', logins: false, url: resultUrl})]);
+  assert.equal(clean.code, 0, clean.err);
+  const cleanId = JSON.parse(clean.out).data.space_id;
+  const listed = await runCli(['call', 'list_tabs', JSON.stringify({space_id: cleanId})]);
+  assert.equal(listed.code, 0, listed.err);
+  const {tabs, count} = JSON.parse(listed.out).data;
+  assert.equal(count, 1);
+  assert.deepEqual(tabs.map(t => [t.url, t.index, t.active, t.opened_by]),
+                   [[resultUrl, 0, true, 'agent']]);
+  const kept = await runCli(['call', 'finish_space',
+    JSON.stringify({space_id: cleanId, keep: [tabs[0].tab_id], summary: 'Saved result'})]);
+  assert.equal(kept.code, 0, kept.err);
+  const result = await until(() => sidebarTab('unpinnedTabs_', resultUrl), 'saved result tab');
+  const entry = await until(async () => {
+    try {
+      const folder = JSON.parse(await readFile(join(profile, 'Default', 'dao_folders.json'), 'utf8'));
+      return folder.items.find(item => item.id === 'dao-agent-results')?.children.find(t => t.url === resultUrl);
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+    }
+  }, 'result in the sidebar folder');
+  assert.notEqual(entry.tabId, pin.tabId);
+  assert.equal(entry.tabId, result.tabId);
+  console.log('PASS clean task lists only its tabs and saves the result alongside a pinned tab');
 } finally {
   sockets.forEach(socket => socket.close());
   if (child && child.exitCode === null && child.signalCode === null) {

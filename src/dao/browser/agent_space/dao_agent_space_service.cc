@@ -28,6 +28,7 @@
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_manager.h"
 #include "chrome/browser/tab_list/tab_list_interface.h"
+#include "chrome/browser/ui/browser_tabstrip.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/create_browser_window.h"
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
@@ -1496,6 +1497,23 @@ void DaoAgentSpaceService::ExecuteInSpace(const DaoAgentSpaceClient& client,
   calls_.emplace(internal_id, std::move(pending));
   space->TouchActivity();
 
+  if (client.type == DaoToolClient::kMcp && call.name == "list_tabs") {
+    const auto* definition =
+        DaoBrowserToolCatalog::Get()->Find(call.name, client.type);
+    auto valid = ValidateToolArguments(*definition, call.arguments);
+    if (!valid.has_value()) {
+      OnSpaceToolComplete(internal_id, ErrorResult(std::move(valid).error()));
+      return;
+    }
+    // An approved space exposes the same task tabs through list_spaces.
+    base::ListValue tabs = space->SerializeTabs();
+    base::DictValue data;
+    data.Set("count", static_cast<int>(tabs.size()));
+    data.Set("tabs", std::move(tabs));
+    OnSpaceToolComplete(internal_id, SuccessResult(std::move(data)));
+    return;
+  }
+
   call.request_id = internal_id;
   space->executor()->Execute(
       space->session(), client.type, std::move(call),
@@ -1740,11 +1758,12 @@ void DaoAgentSpaceService::CloseSpace(
         tab_id = GetOrCreateSidebarTabId(contents.get());
         target_tabs->InsertWebContentsAt(0, std::move(contents),
                                          /*should_pin=*/false, std::nullopt);
-      } else if (tabs::TabInterface* tab =
-                     target_tabs->OpenTab(url, 0, /*foreground=*/false)) {
+      } else if (content::WebContents* opened =
+                     chrome::AddAndReturnTabAt(target, url, 0,
+                                               /*foreground=*/false)) {
         // Pages of a clean space belong to its temporary profile; the
         // user's window gets the same address instead.
-        tab_id = GetOrCreateSidebarTabId(tab->GetContents());
+        tab_id = GetOrCreateSidebarTabId(opened);
       }
       if (!tab_id.empty()) {
         folder_tabs.Append(base::DictValue()
