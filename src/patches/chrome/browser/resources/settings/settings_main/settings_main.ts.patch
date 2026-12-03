@@ -1,7 +1,8 @@
 diff --git a/chrome/browser/resources/settings/settings_main/settings_main.ts b/chrome/browser/resources/settings/settings_main/settings_main.ts
+index 4b6a86f0d9cf..9487475ad00a 100644
 --- a/chrome/browser/resources/settings/settings_main/settings_main.ts
 +++ b/chrome/browser/resources/settings/settings_main/settings_main.ts
-@@ -17,6 +17,9 @@
+@@ -17,6 +17,9 @@ import '../autofill_page/autofill_page_index.js';
  import '../on_startup_page/on_startup_page.js';
  import '../people_page/people_page_index.js';
  import '../performance_page/performance_page_index.js';
@@ -11,7 +12,7 @@ diff --git a/chrome/browser/resources/settings/settings_main/settings_main.ts b/
  import '../privacy_page/privacy_page_index.js';
  import '../reset_page/reset_profile_banner.js';
  import '../search_page/search_page_index.js';
-@@ -49,6 +52,10 @@
+@@ -61,6 +64,10 @@ export interface SettingsMainElement {
      noSearchResults: HTMLElement,
      switcher: CrViewManagerElement,
    };
@@ -22,11 +23,11 @@ diff --git a/chrome/browser/resources/settings/settings_main/settings_main.ts b/
  }
  
  const SettingsMainElementBase = RouteObserverMixin(PolymerElement);
-@@ -96,6 +103,12 @@
-         value: false,
+@@ -109,6 +116,12 @@ export class SettingsMainElement extends SettingsMainElementBase {
+         observer: 'onInSearchModeChanged_',
        },
  
-+      overviewMode_: {
++      overviewMode: {
 +        type: Boolean,
 +        value: false,
 +        reflectToAttribute: true,
@@ -35,15 +36,15 @@ diff --git a/chrome/browser/resources/settings/settings_main/settings_main.ts b/
        showNoResultsFound_: {
          type: Boolean,
          value: false,
-@@ -121,6 +134,7 @@
+@@ -134,6 +147,7 @@ export class SettingsMainElement extends SettingsMainElementBase {
    declare private lastRoute_: Route|null;
    declare private routes_: SettingsRoutes;
    declare private inSearchMode_: boolean;
-+  declare private overviewMode_: boolean;
++  declare overviewMode: boolean;
    declare private showNoResultsFound_: boolean;
    declare private showResetProfileBanner_: boolean;
    declare toolbarSpinnerActive: boolean;
-@@ -128,6 +142,9 @@
+@@ -142,6 +156,9 @@ export class SettingsMainElement extends SettingsMainElementBase {
    private pendingViewSwitching_: PromiseResolver<void> = new PromiseResolver();
    private topLevelEquivalentRoute_: Route = getTopLevelRoute();
    private currentQuery_: string = '';
@@ -53,16 +54,16 @@ diff --git a/chrome/browser/resources/settings/settings_main/settings_main.ts b/
  
    override connectedCallback() {
      super.connectedCallback();
-@@ -140,6 +157,8 @@
- 
+@@ -155,6 +172,8 @@ export class SettingsMainElement extends SettingsMainElementBase {
    override disconnectedCallback() {
      super.disconnectedCallback();
+     this.eventTracker_.removeAll();
 +    this.overviewObserver_?.disconnect();
 +    this.overviewObserver_ = null;
    }
  
    private beforeNextRenderPromise_(): Promise<void> {
-@@ -151,32 +170,51 @@
+@@ -166,32 +185,51 @@ export class SettingsMainElement extends SettingsMainElementBase {
    override async currentRouteChanged(route: Route) {
      this.pendingViewSwitching_ = new PromiseResolver();
  
@@ -70,20 +71,20 @@ diff --git a/chrome/browser/resources/settings/settings_main/settings_main.ts b/
 -      // Load the lazy module immediately, don't wait for requestIdleCallback()
 -      // to fire. No-op if it has already fired.
 -      ensureLazyLoaded();
-+    const wasOverview = this.overviewMode_;
-+    this.overviewMode_ = this.isOverviewRoute_(route);
-+    if (wasOverview && !this.overviewMode_) {
++    const wasOverview = this.overviewMode;
++    this.overviewMode = this.isOverviewRoute_(route);
++    if (wasOverview && !this.overviewMode) {
 +      this.rememberOverviewScroll_();
 +    }
 +
-+    if (this.overviewMode_ || route === routes.DAO_AGENT_DETAILS ||
++    if (this.overviewMode || route === routes.DAO_AGENT_DETAILS ||
 +        (routes.ADVANCED && routes.ADVANCED.contains(route))) {
 +      await ensureLazyLoaded();
      }
  
      const effectiveRoute =
 -        route === routes.BASIC ? this.topLevelEquivalentRoute_ : route;
-+        this.overviewMode_ ? route :
++        this.overviewMode ? route :
 +                             (route === routes.BASIC ?
 +                                  this.topLevelEquivalentRoute_ :
 +                                  route);
@@ -95,8 +96,8 @@ diff --git a/chrome/browser/resources/settings/settings_main/settings_main.ts b/
      }
  
      this.lastRoute_ = effectiveRoute;
-+
-+    if (this.overviewMode_) {
+ 
++    if (this.overviewMode) {
 +      await this.beforeNextRenderPromise_();
 +      if (this.lastRoute_ !== effectiveRoute || !this.isConnected) {
 +        this.pendingViewSwitching_.resolve();
@@ -110,7 +111,7 @@ diff --git a/chrome/browser/resources/settings/settings_main/settings_main.ts b/
 +      this.pendingViewSwitching_.resolve();
 +      return;
 +    }
- 
++
      const newSection = effectiveRoute.section;
      let sectionElement = this.$.switcher.querySelector(`#${newSection}`);
      if (!sectionElement) {
@@ -123,7 +124,7 @@ diff --git a/chrome/browser/resources/settings/settings_main/settings_main.ts b/
          this.pendingViewSwitching_.resolve();
          return;
        }
-@@ -184,8 +222,16 @@
+@@ -199,8 +237,16 @@ export class SettingsMainElement extends SettingsMainElementBase {
      }
  
      assert(sectionElement);
@@ -140,7 +141,7 @@ diff --git a/chrome/browser/resources/settings/settings_main/settings_main.ts b/
      this.pendingViewSwitching_.resolve();
    }
  
-@@ -200,6 +246,9 @@
+@@ -215,6 +261,9 @@ export class SettingsMainElement extends SettingsMainElementBase {
     * @return A promise indicating that searching finished.
     */
    searchContents(query: string): Promise<void> {
@@ -150,7 +151,7 @@ diff --git a/chrome/browser/resources/settings/settings_main/settings_main.ts b/
      this.inSearchMode_ = true;
      this.toolbarSpinnerActive = true;
      this.currentQuery_ = query;
-@@ -249,6 +298,19 @@
+@@ -264,6 +313,19 @@ export class SettingsMainElement extends SettingsMainElementBase {
        this.inSearchMode_ = !result.wasClearSearch;
        this.showNoResultsFound_ = this.inSearchMode_ && result.matchCount === 0;
  
@@ -170,22 +171,22 @@ diff --git a/chrome/browser/resources/settings/settings_main/settings_main.ts b/
        if (this.inSearchMode_) {
          getAnnouncerInstance().announce(
              this.showNoResultsFound_ ?
-@@ -259,7 +321,7 @@
+@@ -312,7 +374,7 @@ export class SettingsMainElement extends SettingsMainElementBase {
    }
  
    private renderPlugin_(route: Route): boolean {
 -    return this.inSearchMode_ ||
-+    return this.overviewMode_ || this.inSearchMode_ ||
++    return this.overviewMode || this.inSearchMode_ ||
          (!!this.lastRoute_ && route.contains(this.lastRoute_));
    }
  
-@@ -277,8 +339,142 @@
+@@ -330,8 +392,142 @@ export class SettingsMainElement extends SettingsMainElementBase {
    }
  
    private shouldShowAll_(): boolean {
 -    return this.inSearchMode_ && !!this.lastRoute_ &&
 -        !this.lastRoute_.isSubpage();
-+    return this.overviewMode_ ||
++    return this.overviewMode ||
 +        (this.inSearchMode_ && !!this.lastRoute_ &&
 +         !this.lastRoute_.isSubpage());
 +  }
@@ -222,7 +223,7 @@ diff --git a/chrome/browser/resources/settings/settings_main/settings_main.ts b/
 +
 +  scrollToOverviewSection(
 +      section: string, behavior: ScrollBehavior = 'smooth'): boolean {
-+    if (!this.overviewMode_) {
++    if (!this.overviewMode) {
 +      return false;
 +    }
 +
@@ -238,7 +239,7 @@ diff --git a/chrome/browser/resources/settings/settings_main/settings_main.ts b/
 +  }
 +
 +  restoreOverviewScroll(): void {
-+    if (!this.overviewMode_) {
++    if (!this.overviewMode) {
 +      return;
 +    }
 +

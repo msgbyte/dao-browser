@@ -114,6 +114,7 @@
 #include "components/javascript_dialogs/app_modal_dialog_controller.h"
 #include "components/javascript_dialogs/app_modal_dialog_view.h"
 #include "components/omnibox/browser/autocomplete_match.h"
+#include "components/omnibox/browser/autocomplete_match_type.h"
 #include "components/omnibox/browser/autocomplete_provider.h"
 #include "components/omnibox/browser/shortcuts_backend.h"
 #include "components/prefs/pref_service.h"
@@ -308,6 +309,8 @@
 #endif
 
 namespace dao {
+
+using omnibox::AutocompleteMatchType;
 
 class DaoSidebarContextMenuTestApi {
  public:
@@ -1764,7 +1767,6 @@ IN_PROC_BROWSER_TEST_F(DaoSidebarBrowserTest,
                        ClosingSubmenuPreservesTabContext) {
   BrowserWindowInterface* popup =
       CreateBrowserForPopup(browser()->GetProfile());
-  chrome::AddTabAt(popup, GURL(url::kAboutBlankURL), -1, true);
   ASSERT_EQ(nullptr, GetBrowserView(popup)->dao_sidebar());
 
   DaoSidebarUIHandler handler;
@@ -1803,9 +1805,15 @@ IN_PROC_BROWSER_TEST_F(DaoSidebarBrowserTest,
 IN_PROC_BROWSER_TEST_F(DaoSidebarBrowserTest,
                       ClassificationPreservesMenuScope) {
   BrowserWindowInterface* popup = CreateBrowserForPopup(browser()->GetProfile());
-  for (int i = 0; i < 4; ++i) {
-    chrome::AddTabAt(popup, GURL(url::kAboutBlankURL), -1, true);
+  auto* model = popup->tab_strip_model();
+  ASSERT_EQ(1, model->count());
+  // Normal navigation would open additional popup tabs in a different window.
+  content::WebContents::CreateParams params(popup->GetProfile());
+  for (int i = 1; i < 4; ++i) {
+    model->AppendWebContents(content::WebContents::Create(params),
+                             /*foreground=*/false);
   }
+  ASSERT_EQ(4, model->count());
   ASSERT_EQ(nullptr, GetBrowserView(popup)->dao_sidebar());
   SetDaoAgentSetting(popup->GetProfile()->GetPrefs(), "dao_agent_providers",
                      base::Value(R"({"openai-compatible":{"apiKey":"test"}})"));
@@ -1830,8 +1838,8 @@ IN_PROC_BROWSER_TEST_F(DaoSidebarBrowserTest,
   };
 
   // Visual order differs from model order; folder children remain excluded.
-  DaoSidebarContextMenuTestApi::BuildMenu(handler, 2, {0, 2, 1, 3}, {3});
-  auto* model = popup->tab_strip_model();
+  ASSERT_NE(nullptr, DaoSidebarContextMenuTestApi::BuildMenu(
+                         handler, 2, {0, 2, 1, 3}, {3}));
   const std::string selected_id = GetSidebarTabId(model->GetWebContentsAt(1));
   model->CloseWebContentsAt(0, TabCloseTypes::CLOSE_NONE);
   expect_request(true, "below", base::ListValue().Append(selected_id));
@@ -2632,9 +2640,13 @@ IN_PROC_BROWSER_TEST_F(DaoSidebarBrowserTest,
   auto* restored = model->GetWebContentsAt(0);
   EXPECT_EQ(history_count, restored->GetController().GetEntryCount());
   model->ActivateTabAt(0);
+  restored->GetController().LoadIfNecessary();
   ASSERT_TRUE(content::WaitForLoadStop(restored));
   EXPECT_EQ(second_url, restored->GetLastCommittedURL());
   EXPECT_EQ("kept", content::EvalJs(restored, "sessionStorage.getItem('undo')"));
+  ASSERT_TRUE(restored->GetController().CanGoBack());
+  ASSERT_TRUE(content::HistoryGoBack(restored));
+  EXPECT_EQ(first_url, restored->GetLastCommittedURL());
 }
 
 IN_PROC_BROWSER_TEST_F(DaoSidebarBrowserTest,
@@ -3869,7 +3881,7 @@ class DaoCommandBarBrowserTest : public InProcessBrowserTest {
 
   class DeletionTestProvider : public AutocompleteProvider {
    public:
-    DeletionTestProvider() : AutocompleteProvider(TYPE_HISTORY_URL) {}
+    DeletionTestProvider() : AutocompleteProvider(Type::kHistoryUrl) {}
 
     void Start(const AutocompleteInput& input, bool minimal_changes) override {}
     void DeleteMatch(const AutocompleteMatch& match) override {
@@ -4034,7 +4046,7 @@ IN_PROC_BROWSER_TEST_F(DaoCommandBarBrowserTest,
 
   deletion_provider_ = base::MakeRefCounted<DeletionTestProvider>();
   AutocompleteMatch match(deletion_provider_.get(), 1000, true,
-                          AutocompleteMatchType::HISTORY_URL);
+                          AutocompleteMatchType::kHistoryUrl);
   match.allowed_to_be_default_match = true;
   match.inline_autocompletion = u".example";
   match.fill_into_edit = u"dao.example";
@@ -4093,12 +4105,12 @@ IN_PROC_BROWSER_TEST_F(DaoCommandBarBrowserTest,
   ASSERT_TRUE(EnterCommandBarText(command_bar, u"dao"));
   deletion_provider_ = base::MakeRefCounted<DeletionTestProvider>();
   AutocompleteMatch match(nullptr, 1000, false,
-                          AutocompleteMatchType::BOOKMARK_TITLE);
+                          AutocompleteMatchType::kBookmarkTitle);
   match.contents = u"Dao bookmark";
   match.fill_into_edit = u"dao.example";
   match.destination_url = GURL("https://dao.example/");
   AutocompleteMatch duplicate(deletion_provider_.get(), 900, true,
-                              AutocompleteMatchType::HISTORY_URL);
+                              AutocompleteMatchType::kHistoryUrl);
   duplicate.destination_url = match.destination_url;
   match.duplicate_matches.push_back(duplicate);
   command_bar->SetAutocompleteMatchesForTesting(ACMatches{match}, true);
@@ -4128,7 +4140,7 @@ IN_PROC_BROWSER_TEST_F(DaoCommandBarBrowserTest,
   command_bar->ShowForNewTab();
   ASSERT_TRUE(EnterCommandBarText(command_bar, u"dao.example"));
   AutocompleteMatch match(nullptr, 1000, false,
-                          AutocompleteMatchType::URL_WHAT_YOU_TYPED);
+                          AutocompleteMatchType::kUrlWhatYouTyped);
   match.fill_into_edit = u"dao.example";
   match.contents = u"dao.example";
   match.destination_url = GURL("https://dao.example/");
@@ -4180,7 +4192,7 @@ IN_PROC_BROWSER_TEST_F(DaoCommandBarBrowserTest,
   command_bar->SetUserInputAndInlineAutocompletionForTesting(u"dao", u"");
 
   AutocompleteMatch match(nullptr, 1000, false,
-                          AutocompleteMatchType::HISTORY_URL);
+                          AutocompleteMatchType::kHistoryUrl);
   match.allowed_to_be_default_match = true;
   match.inline_autocompletion = u".com";
   match.fill_into_edit = u"dao.com";
@@ -4212,7 +4224,7 @@ IN_PROC_BROWSER_TEST_F(DaoCommandBarBrowserTest,
   command_bar->SetUserInputAndInlineAutocompletionForTesting(user_input, u"");
 
   AutocompleteMatch match(nullptr, 1000, false,
-                          AutocompleteMatchType::HISTORY_URL);
+                          AutocompleteMatchType::kHistoryUrl);
   match.allowed_to_be_default_match = true;
   match.inline_autocompletion =
       u"b.com/chengzeli7/Bartender/tree/master/app/src/main/java/com/example/"
@@ -4258,7 +4270,7 @@ IN_PROC_BROWSER_TEST_F(DaoCommandBarBrowserTest,
   EXPECT_TRUE(command_bar->GetInlineAutocompletionForTesting().empty());
 
   AutocompleteMatch match(nullptr, 1000, false,
-                          AutocompleteMatchType::HISTORY_URL);
+                          AutocompleteMatchType::kHistoryUrl);
   match.allowed_to_be_default_match = true;
   match.fill_into_edit = match.contents = u"gox.com";
   match.destination_url = GURL("https://gox.com/");
@@ -4484,13 +4496,13 @@ IN_PROC_BROWSER_TEST_F(DaoCommandBarBrowserTest,
   bar->ShowForNewTab();
   ASSERT_TRUE(EnterCommandBarText(bar, title.substr(0, 3)));
 
-  AutocompleteMatch tab(nullptr, 1000, false, AutocompleteMatchType::OPEN_TAB);
+  AutocompleteMatch tab(nullptr, 1000, false, AutocompleteMatchType::kOpenTab);
   tab.destination_url = url;
   tab.contents = tab.fill_into_edit = base::UTF8ToUTF16(url.spec());
   tab.description = title;
   deletion_provider_ = base::MakeRefCounted<DeletionTestProvider>();
   AutocompleteMatch history(deletion_provider_.get(), 900, true,
-                            AutocompleteMatchType::HISTORY_URL);
+                            AutocompleteMatchType::kHistoryUrl);
   history.destination_url = url;
   tab.duplicate_matches.push_back(history);
   bar->SetAutocompleteMatchesForTesting({tab}, true);
@@ -4509,15 +4521,15 @@ IN_PROC_BROWSER_TEST_F(DaoCommandBarBrowserTest,
   bar->ShowForNewTab();
   bar->SetUserInputAndInlineAutocompletionForTesting(u"git", u"");
   AutocompleteMatch search(nullptr, 1400, false,
-                           AutocompleteMatchType::SEARCH_SUGGEST);
+                           AutocompleteMatchType::kSearchSuggest);
   search.contents = search.fill_into_edit = u"git tutorial";
   search.destination_url = GURL("https://example.com/search?q=git+tutorial");
   AutocompleteMatch remote(nullptr, 1300, false,
-                           AutocompleteMatchType::NAVSUGGEST);
+                           AutocompleteMatchType::kNavsuggest);
   remote.contents = remote.fill_into_edit = u"gitpromo.example";
   remote.destination_url = GURL("https://gitpromo.example/");
   AutocompleteMatch history(nullptr, 1200, false,
-                            AutocompleteMatchType::HISTORY_URL);
+                            AutocompleteMatchType::kHistoryUrl);
   history.contents = history.fill_into_edit = u"github.com";
   history.destination_url = GURL("https://github.com/");
   bar->SetAutocompleteMatchesForTesting({search, remote, history}, true);
@@ -4542,16 +4554,16 @@ IN_PROC_BROWSER_TEST_F(DaoCommandBarBrowserTest,
   ASSERT_NE(nullptr, field);
 
   AutocompleteMatch history(nullptr, 1400, false,
-                            AutocompleteMatchType::HISTORY_URL);
+                            AutocompleteMatchType::kHistoryUrl);
   history.allowed_to_be_default_match = true;
   history.contents = history.fill_into_edit = u"git.example";
   history.inline_autocompletion = u".example";
   history.destination_url = GURL("https://git.example/");
   AutocompleteMatch search(nullptr, 1300, false,
-                           AutocompleteMatchType::SEARCH_SUGGEST);
+                           AutocompleteMatchType::kSearchSuggest);
   search.contents = search.fill_into_edit = u"git tutorial";
   search.destination_url = GURL("https://example.com/search?q=git+tutorial");
-  AutocompleteMatch tab(nullptr, 900, false, AutocompleteMatchType::OPEN_TAB);
+  AutocompleteMatch tab(nullptr, 900, false, AutocompleteMatchType::kOpenTab);
   tab.contents = tab.fill_into_edit = u"Open git tab";
   tab.destination_url = GURL("https://example.com/git");
   tab.has_tab_match = true;
@@ -4595,7 +4607,7 @@ IN_PROC_BROWSER_TEST_F(DaoCommandBarBrowserTest,
         SendDialogKey(bar->GetWidget(), ui::VKEY_DOWN);
         EXPECT_EQ(u"git", field->GetText());
         AutocompleteMatch updated_history = history;
-        updated_history.type = AutocompleteMatchType::BOOKMARK_TITLE;
+        updated_history.type = AutocompleteMatchType::kBookmarkTitle;
         bar->SetAutocompleteMatchesForTesting({search, updated_history}, true);
         EXPECT_EQ(3, bar->GetSelectedIndexForTesting());
         SendDialogKey(bar->GetWidget(), ui::VKEY_TAB);
@@ -4635,7 +4647,7 @@ IN_PROC_BROWSER_TEST_F(DaoCommandBarBrowserTest,
   service->SetUserSelectedDefaultSearchProvider(
       service->Add(std::make_unique<TemplateURL>(data)));
 
-  AutocompleteMatch tab(nullptr, 1500, false, AutocompleteMatchType::OPEN_TAB);
+  AutocompleteMatch tab(nullptr, 1500, false, AutocompleteMatchType::kOpenTab);
   tab.allowed_to_be_default_match = true;
   tab.destination_url = target->GetLastCommittedURL();
   tab.contents = tab.fill_into_edit =
@@ -4667,7 +4679,7 @@ IN_PROC_BROWSER_TEST_F(DaoCommandBarBrowserTest,
     EXPECT_NE(target, browser()->tab_strip_model()->GetActiveWebContents());
 
     AutocompleteMatch search(nullptr, 1200, false,
-                             AutocompleteMatchType::SEARCH_SUGGEST);
+                             AutocompleteMatchType::kSearchSuggest);
     search.destination_url =
         embedded_test_server()->GetURL("/title2.html?q=git+tutorial");
     search.contents = search.fill_into_edit = u"git tutorial";
@@ -4678,7 +4690,7 @@ IN_PROC_BROWSER_TEST_F(DaoCommandBarBrowserTest,
     bar->SetAutocompleteMatchesForTesting({search}, true);
     SendDialogKey(bar->GetWidget(), ui::VKEY_DOWN);
     SendDialogKey(bar->GetWidget(), ui::VKEY_DOWN);
-    search.type = AutocompleteMatchType::SEARCH_SUGGEST_ENTITY;
+    search.type = AutocompleteMatchType::kSearchSuggestEntity;
     bar->SetAutocompleteMatchesForTesting({search}, true);
     EXPECT_EQ(2, bar->GetSelectedIndexForTesting());
     ui_test_utils::TabAddedWaiter suggested_search_added(browser());
@@ -4722,7 +4734,7 @@ IN_PROC_BROWSER_TEST_F(DaoCommandBarBrowserTest,
   ASSERT_TRUE(AddTabAtIndexToBrowser(browser(), 0, GURL("about:blank"),
                                      ui::PAGE_TRANSITION_TYPED));
 
-  AutocompleteMatch tab(nullptr, 1500, false, AutocompleteMatchType::OPEN_TAB);
+  AutocompleteMatch tab(nullptr, 1500, false, AutocompleteMatchType::kOpenTab);
   tab.allowed_to_be_default_match = true;
   tab.destination_url = url;
   tab.contents = tab.fill_into_edit = base::UTF8ToUTF16(url.spec());
@@ -4834,15 +4846,15 @@ IN_PROC_BROWSER_TEST_F(DaoCommandBarBrowserTest,
     bar->ShowForNewTab();
     ASSERT_TRUE(EnterCommandBarText(bar, text));
     AutocompleteMatch match(deletion_provider_.get(), 1200, !typed_url,
-                            typed_url ? AutocompleteMatchType::BOOKMARK_TITLE
-                                      : AutocompleteMatchType::SEARCH_HISTORY);
+                            typed_url ? AutocompleteMatchType::kBookmarkTitle
+                                      : AutocompleteMatchType::kSearchHistory);
     match.contents = match.fill_into_edit = text;
     match.destination_url =
         GURL(typed_url ? "https://git.example/"
                        : "https://example.com/search?q=git");
     if (typed_url) {
       AutocompleteMatch history(deletion_provider_.get(), 1000, true,
-                                AutocompleteMatchType::HISTORY_URL);
+                                AutocompleteMatchType::kHistoryUrl);
       history.destination_url = match.destination_url;
       match.duplicate_matches.push_back(history);
     }
@@ -4904,7 +4916,7 @@ IN_PROC_BROWSER_TEST_F(DaoCommandBarBrowserTest,
                                                false);
 
   AutocompleteMatch default_match(nullptr, 1000, false,
-                                  AutocompleteMatchType::SEARCH_WHAT_YOU_TYPED);
+                                  AutocompleteMatchType::kSearchWhatYouTyped);
   default_match.allowed_to_be_default_match = true;
   default_match.fill_into_edit = u"new york";
   default_match.contents = u"new york";
@@ -4937,9 +4949,10 @@ IN_PROC_BROWSER_TEST_F(DaoCommandBarBrowserTest,
   ASSERT_NE(nullptr, command_bar);
 
   command_bar->ShowForNewTab();
+  using ProviderType = AutocompleteProvider::Type;
   int provider_types = command_bar->GetAutocompleteProviderTypesForTesting();
-  EXPECT_EQ(0, provider_types & AutocompleteProvider::TYPE_KEYWORD);
-  EXPECT_EQ(0, provider_types & AutocompleteProvider::TYPE_ZERO_SUGGEST);
+  EXPECT_EQ(0, provider_types & static_cast<int>(ProviderType::kKeyword));
+  EXPECT_EQ(0, provider_types & static_cast<int>(ProviderType::kZeroSuggest));
   command_bar->Hide();
 
   browser()->GetProfile()->GetPrefs()->SetBoolean(
@@ -4947,8 +4960,8 @@ IN_PROC_BROWSER_TEST_F(DaoCommandBarBrowserTest,
 
   command_bar->ShowForNewTab();
   provider_types = command_bar->GetAutocompleteProviderTypesForTesting();
-  EXPECT_NE(0, provider_types & AutocompleteProvider::TYPE_KEYWORD);
-  EXPECT_NE(0, provider_types & AutocompleteProvider::TYPE_ZERO_SUGGEST);
+  EXPECT_NE(0, provider_types & static_cast<int>(ProviderType::kKeyword));
+  EXPECT_NE(0, provider_types & static_cast<int>(ProviderType::kZeroSuggest));
 }
 
 IN_PROC_BROWSER_TEST_F(DaoCommandBarBrowserTest,
@@ -5122,7 +5135,7 @@ IN_PROC_BROWSER_TEST_F(DaoCommandBarBrowserTest,
 
   // Reproduce a saved tab-switch suggestion after that tab closed or navigated.
   AutocompleteMatch saved_match(nullptr, 1000, false,
-                                AutocompleteMatchType::OPEN_TAB);
+                                AutocompleteMatchType::kOpenTab);
   saved_match.destination_url = target_url;
   saved_match.contents = saved_match.fill_into_edit =
       base::UTF8ToUTF16(target_url.spec());
@@ -5186,7 +5199,7 @@ IN_PROC_BROWSER_TEST_F(DaoCommandBarBrowserTest,
   command_bar->ShowForNewTab();
   command_bar->SetUserInputAndInlineAutocompletionForTesting(uuid, u"");
   // Freeze the displayed result so closing the target cannot refresh it first.
-  AutocompleteMatch match(nullptr, 1000, false, AutocompleteMatchType::OPEN_TAB);
+  AutocompleteMatch match(nullptr, 1000, false, AutocompleteMatchType::kOpenTab);
   match.contents = base::UTF8ToUTF16(target_url.spec());
   match.fill_into_edit = match.contents;
   match.description = uuid;
@@ -5231,7 +5244,7 @@ IN_PROC_BROWSER_TEST_F(DaoCommandBarBrowserTest,
   ASSERT_NE(nullptr, command_bar);
   command_bar->ShowForNewTab();
   command_bar->SetUserInputAndInlineAutocompletionForTesting(uuid, u"");
-  AutocompleteMatch match(nullptr, 1000, false, AutocompleteMatchType::OPEN_TAB);
+  AutocompleteMatch match(nullptr, 1000, false, AutocompleteMatchType::kOpenTab);
   match.contents = base::UTF8ToUTF16(target_url.spec());
   match.fill_into_edit = match.contents;
   match.description = uuid;
@@ -5258,7 +5271,7 @@ IN_PROC_BROWSER_TEST_F(DaoCommandBarBrowserTest,
   ASSERT_NE(nullptr, command_bar);
 
   AutocompleteMatch history_match(nullptr, 1000, false,
-                                  AutocompleteMatchType::HISTORY_URL);
+                                  AutocompleteMatchType::kHistoryUrl);
   history_match.allowed_to_be_default_match = true;
   history_match.fill_into_edit = u"github.com";
   history_match.contents = u"github.com";
@@ -5299,7 +5312,7 @@ IN_PROC_BROWSER_TEST_F(DaoCommandBarBrowserTest,
   command_bar->SetUserInputAndInlineAutocompletionForTesting(u"git", u"");
 
   AutocompleteMatch history_match(nullptr, 1000, false,
-                                  AutocompleteMatchType::HISTORY_URL);
+                                  AutocompleteMatchType::kHistoryUrl);
   history_match.allowed_to_be_default_match = true;
   history_match.fill_into_edit = u"github.com";
   history_match.contents = u"github.com";
@@ -5334,7 +5347,7 @@ IN_PROC_BROWSER_TEST_F(
   ACMatches matches;
   for (int i = 0; i < 5; ++i) {
     AutocompleteMatch match(nullptr, 1000 - i, false,
-                            AutocompleteMatchType::HISTORY_URL);
+                            AutocompleteMatchType::kHistoryUrl);
     match.allowed_to_be_default_match = i == 0;
     match.fill_into_edit =
         base::ASCIIToUTF16("history" + base::NumberToString(i));
@@ -5363,7 +5376,7 @@ IN_PROC_BROWSER_TEST_F(DaoCommandBarBrowserTest,
                                                              u"");
 
   AutocompleteMatch search_match(nullptr, 1000, false,
-                                 AutocompleteMatchType::SEARCH_WHAT_YOU_TYPED);
+                                 AutocompleteMatchType::kSearchWhatYouTyped);
   search_match.allowed_to_be_default_match = true;
   search_match.fill_into_edit = u"dao browser";
   search_match.contents = u"dao browser";
@@ -5375,7 +5388,7 @@ IN_PROC_BROWSER_TEST_F(DaoCommandBarBrowserTest,
   ACMatches matches{search_match};
   for (int i = 0; i < 4; ++i) {
     AutocompleteMatch match(nullptr, 900 - i, false,
-                            AutocompleteMatchType::HISTORY_URL);
+                            AutocompleteMatchType::kHistoryUrl);
     match.fill_into_edit =
         base::ASCIIToUTF16("history" + base::NumberToString(i));
     match.contents = match.fill_into_edit;
@@ -5400,7 +5413,7 @@ IN_PROC_BROWSER_TEST_F(DaoCommandBarBrowserTest,
                                                              u"");
 
   AutocompleteMatch search_match(nullptr, 1000, false,
-                                 AutocompleteMatchType::SEARCH_WHAT_YOU_TYPED);
+                                 AutocompleteMatchType::kSearchWhatYouTyped);
   search_match.allowed_to_be_default_match = true;
   search_match.fill_into_edit = u"dao browser";
   search_match.contents = u"dao browser";
@@ -5410,7 +5423,7 @@ IN_PROC_BROWSER_TEST_F(DaoCommandBarBrowserTest,
   ACMatches matches{search_match};
   for (int i = 0; i < 6; ++i) {
     AutocompleteMatch match(nullptr, 900 - i, false,
-                            AutocompleteMatchType::HISTORY_URL);
+                            AutocompleteMatchType::kHistoryUrl);
     match.fill_into_edit =
         base::ASCIIToUTF16("history" + base::NumberToString(i));
     match.contents = match.fill_into_edit;
@@ -5462,7 +5475,7 @@ IN_PROC_BROWSER_TEST_F(DaoCommandBarBrowserTest,
   ACMatches matches;
   for (int i = 0; i < 5; ++i) {
     AutocompleteMatch match(nullptr, 1000 - i, false,
-                            AutocompleteMatchType::HISTORY_URL);
+                            AutocompleteMatchType::kHistoryUrl);
     match.allowed_to_be_default_match = i == 0;
     match.fill_into_edit =
         base::ASCIIToUTF16("history" + base::NumberToString(i));
@@ -5472,7 +5485,7 @@ IN_PROC_BROWSER_TEST_F(DaoCommandBarBrowserTest,
     matches.push_back(std::move(match));
   }
   AutocompleteMatch search_match(nullptr, 100, false,
-                                 AutocompleteMatchType::SEARCH_WHAT_YOU_TYPED);
+                                 AutocompleteMatchType::kSearchWhatYouTyped);
   search_match.fill_into_edit = u"dao browser";
   search_match.contents = u"dao browser";
   search_match.destination_url =
@@ -5488,7 +5501,7 @@ IN_PROC_BROWSER_TEST_F(DaoCommandBarBrowserTest,
 IN_PROC_BROWSER_TEST_F(DaoCommandBarBrowserTest,
                        TypedDomainKeepsOpenActionAheadOfUnrelatedTabs) {
   auto* bar = GetBrowserView(browser())->dao_command_bar();
-  AutocompleteMatch tab(nullptr, 1500, false, AutocompleteMatchType::OPEN_TAB);
+  AutocompleteMatch tab(nullptr, 1500, false, AutocompleteMatchType::kOpenTab);
   tab.allowed_to_be_default_match = true;
   tab.contents = tab.fill_into_edit = u"github.com/FlowGPT";
   tab.description = u"FlowGPT";
@@ -5496,7 +5509,7 @@ IN_PROC_BROWSER_TEST_F(DaoCommandBarBrowserTest,
   tab.has_tab_match = true;
 
   AutocompleteMatch address(nullptr, 1200, false,
-                            AutocompleteMatchType::URL_WHAT_YOU_TYPED);
+                            AutocompleteMatchType::kUrlWhatYouTyped);
   address.contents = address.fill_into_edit = u"flowgpt.com";
   address.destination_url = GURL("http://flowgpt.com/");
 
@@ -5757,7 +5770,7 @@ IN_PROC_BROWSER_TEST_F(DaoCommandBarBrowserTest,
   DaoCommandBarView* command_bar = GetBrowserView(browser())->dao_command_bar();
   ASSERT_NE(nullptr, command_bar);
   AutocompleteMatch history_match(nullptr, 1000, false,
-                                  AutocompleteMatchType::HISTORY_URL);
+                                  AutocompleteMatchType::kHistoryUrl);
   history_match.allowed_to_be_default_match = true;
   history_match.fill_into_edit = u"https://httpbin.org";
   history_match.contents = u"httpbin.org";
@@ -5809,8 +5822,8 @@ IN_PROC_BROWSER_TEST_F(DaoCommandBarBrowserTest,
     bar->SetUserInputAndInlineAutocompletionForTesting(u"dao browser", u"");
     AutocompleteMatch match(
         nullptr, 1000, false,
-        from_keyword ? AutocompleteMatchType::SEARCH_WHAT_YOU_TYPED
-                     : AutocompleteMatchType::SEARCH_OTHER_ENGINE);
+        from_keyword ? AutocompleteMatchType::kSearchWhatYouTyped
+                     : AutocompleteMatchType::kSearchOtherEngine);
     match.from_keyword = from_keyword;
     match.fill_into_edit = match.contents = u"dao browser";
     match.destination_url = GURL("https://example.com/search?q=dao+browser");
@@ -5843,7 +5856,7 @@ IN_PROC_BROWSER_TEST_F(DaoCommandBarBrowserTest,
   ACMatches matches;
   for (int i = 0; i < 5; ++i) {
     AutocompleteMatch match(nullptr, 1000 - i, false,
-                            AutocompleteMatchType::HISTORY_URL);
+                            AutocompleteMatchType::kHistoryUrl);
     match.allowed_to_be_default_match = i == 0;
     match.fill_into_edit =
         base::ASCIIToUTF16("history" + base::NumberToString(i));
@@ -5904,7 +5917,7 @@ IN_PROC_BROWSER_TEST_F(
                                                              u"");
 
   AutocompleteMatch tab_search_match(
-      nullptr, 1000, false, AutocompleteMatchType::SEARCH_WHAT_YOU_TYPED);
+      nullptr, 1000, false, AutocompleteMatchType::kSearchWhatYouTyped);
   tab_search_match.allowed_to_be_default_match = true;
   tab_search_match.fill_into_edit = u"example.com";
   tab_search_match.contents = u"example.com";
@@ -5917,7 +5930,7 @@ IN_PROC_BROWSER_TEST_F(
   ACMatches matches{tab_search_match};
   for (int i = 0; i < 4; ++i) {
     AutocompleteMatch match(nullptr, 1000 - i, false,
-                            AutocompleteMatchType::HISTORY_URL);
+                            AutocompleteMatchType::kHistoryUrl);
     match.fill_into_edit =
         base::ASCIIToUTF16("history" + base::NumberToString(i));
     match.contents = match.fill_into_edit;
@@ -5963,7 +5976,7 @@ IN_PROC_BROWSER_TEST_F(DaoCommandBarBrowserTest,
   ASSERT_TRUE(command_bar->GetVisible());
   command_bar->SetUserInputAndInlineAutocompletionForTesting(typed_prefix, u"");
   AutocompleteMatch match(nullptr, 1000, false,
-                          AutocompleteMatchType::HISTORY_URL);
+                          AutocompleteMatchType::kHistoryUrl);
   match.allowed_to_be_default_match = true;
   match.destination_url = target_url;
   match.contents = match.fill_into_edit = target_text;
@@ -5995,7 +6008,7 @@ IN_PROC_BROWSER_TEST_F(
                                                              u"hub.com");
 
   AutocompleteMatch default_match(nullptr, 1000, false,
-                                  AutocompleteMatchType::HISTORY_URL);
+                                  AutocompleteMatchType::kHistoryUrl);
   default_match.allowed_to_be_default_match = true;
   default_match.fill_into_edit = u"github.com";
   default_match.contents = u"github.com";
@@ -6005,7 +6018,7 @@ IN_PROC_BROWSER_TEST_F(
   default_match.inline_autocompletion = u"hub.com";
 
   AutocompleteMatch selected_match(nullptr, 900, false,
-                                   AutocompleteMatchType::HISTORY_URL);
+                                   AutocompleteMatchType::kHistoryUrl);
   selected_match.fill_into_edit = u"github.com/settings/profile";
   selected_match.contents = u"github.com/settings/profile";
   selected_match.contents_class = {
@@ -6073,7 +6086,7 @@ IN_PROC_BROWSER_TEST_F(
   command_bar->SetUserInputAndInlineAutocompletionForTesting(u"git", u"");
 
   AutocompleteMatch match(nullptr, 1000, false,
-                          AutocompleteMatchType::HISTORY_URL);
+                          AutocompleteMatchType::kHistoryUrl);
   match.allowed_to_be_default_match = true;
   match.fill_into_edit = u"github.com";
   match.contents = u"github.com";
@@ -6110,7 +6123,7 @@ IN_PROC_BROWSER_TEST_F(DaoCommandBarBrowserTest,
   command_bar->SetUserInputAndInlineAutocompletionForTesting(u"git", u"");
 
   AutocompleteMatch match(nullptr, 1000, false,
-                          AutocompleteMatchType::HISTORY_URL);
+                          AutocompleteMatchType::kHistoryUrl);
   match.allowed_to_be_default_match = true;
   match.fill_into_edit = u"github.com";
   match.contents = u"github.com";
@@ -6150,7 +6163,7 @@ IN_PROC_BROWSER_TEST_F(
   command_bar->SetUserInputAndInlineAutocompletionForTesting(u"github", u"");
 
   AutocompleteMatch initial_match(nullptr, 1000, false,
-                                  AutocompleteMatchType::HISTORY_URL);
+                                  AutocompleteMatchType::kHistoryUrl);
   initial_match.allowed_to_be_default_match = true;
   initial_match.fill_into_edit = u"github.com";
   initial_match.contents = u"github.com";
@@ -6172,7 +6185,7 @@ IN_PROC_BROWSER_TEST_F(
   ASSERT_EQ(u"gitx", textfield->GetText());
 
   AutocompleteMatch fresh_match(nullptr, 1100, false,
-                                AutocompleteMatchType::HISTORY_URL);
+                                AutocompleteMatchType::kHistoryUrl);
   fresh_match.allowed_to_be_default_match = true;
   fresh_match.fill_into_edit = u"gitx.dev";
   fresh_match.contents = u"gitx.dev";
@@ -6202,7 +6215,7 @@ IN_PROC_BROWSER_TEST_F(DaoCommandBarBrowserTest,
   command_bar->SetUserInputAndInlineAutocompletionForTesting(u"git", u"");
 
   AutocompleteMatch match(nullptr, 1000, false,
-                          AutocompleteMatchType::HISTORY_URL);
+                          AutocompleteMatchType::kHistoryUrl);
   match.allowed_to_be_default_match = true;
   match.fill_into_edit = u"github.com";
   match.contents = u"github.com";
@@ -6238,7 +6251,7 @@ IN_PROC_BROWSER_TEST_F(
   command_bar->SetUserInputAndInlineAutocompletionForTesting(u"git", u"");
 
   AutocompleteMatch match(nullptr, 1000, false,
-                          AutocompleteMatchType::HISTORY_URL);
+                          AutocompleteMatchType::kHistoryUrl);
   match.allowed_to_be_default_match = true;
   match.fill_into_edit = u"github.com";
   match.contents = u"github.com";
@@ -6281,7 +6294,7 @@ IN_PROC_BROWSER_TEST_F(
   command_bar->SetUserInputAndInlineAutocompletionForTesting(u"git", u"");
 
   AutocompleteMatch match(nullptr, 1000, false,
-                          AutocompleteMatchType::HISTORY_URL);
+                          AutocompleteMatchType::kHistoryUrl);
   match.allowed_to_be_default_match = true;
   match.fill_into_edit = u"github.com";
   match.contents = u"github.com";
@@ -6314,7 +6327,7 @@ IN_PROC_BROWSER_TEST_F(
   EXPECT_EQ(gfx::Range(4), textfield->GetSelectedRange());
 
   AutocompleteMatch fresh_match(nullptr, 1100, false,
-                                AutocompleteMatchType::HISTORY_URL);
+                                AutocompleteMatchType::kHistoryUrl);
   fresh_match.allowed_to_be_default_match = true;
   fresh_match.fill_into_edit = u"gitx.dev";
   fresh_match.contents = u"gitx.dev";
@@ -6346,7 +6359,7 @@ IN_PROC_BROWSER_TEST_F(DaoCommandBarBrowserTest,
   command_bar->SetUserInputAndInlineAutocompletionForTesting(u"git", u"");
 
   AutocompleteMatch match(nullptr, 1000, false,
-                          AutocompleteMatchType::HISTORY_URL);
+                          AutocompleteMatchType::kHistoryUrl);
   match.allowed_to_be_default_match = true;
   match.fill_into_edit = u"github.com";
   match.contents = u"github.com";
@@ -6402,7 +6415,7 @@ IN_PROC_BROWSER_TEST_F(
   command_bar->SetUserInputAndInlineAutocompletionForTesting(u"new york", u"");
 
   AutocompleteMatch match(nullptr, 1000, false,
-                          AutocompleteMatchType::HISTORY_URL);
+                          AutocompleteMatchType::kHistoryUrl);
   match.allowed_to_be_default_match = true;
   match.fill_into_edit = u"newyork.com";
   match.contents = u"newyork.com";
@@ -6436,7 +6449,7 @@ IN_PROC_BROWSER_TEST_F(DaoCommandBarBrowserTest,
   command_bar->SetUserInputAndInlineAutocompletionForTesting(u"new york", u"");
 
   AutocompleteMatch match(nullptr, 1000, false,
-                          AutocompleteMatchType::HISTORY_URL);
+                          AutocompleteMatchType::kHistoryUrl);
   match.allowed_to_be_default_match = true;
   match.fill_into_edit = u"newyork.com";
   match.contents = u"newyork.com";
@@ -6478,7 +6491,7 @@ IN_PROC_BROWSER_TEST_F(
   command_bar->SetUserInputAndInlineAutocompletionForTesting(u"git", u"");
 
   AutocompleteMatch match(nullptr, 1000, false,
-                          AutocompleteMatchType::HISTORY_URL);
+                          AutocompleteMatchType::kHistoryUrl);
   match.allowed_to_be_default_match = true;
   match.fill_into_edit = u"github.com";
   match.contents = u"github.com";
@@ -6524,7 +6537,7 @@ IN_PROC_BROWSER_TEST_F(DaoCommandBarBrowserTest,
       base::UTF8ToUTF16(typed_url.spec()), u"");
 
   AutocompleteMatch default_match(nullptr, 1000, false,
-                                  AutocompleteMatchType::HISTORY_URL);
+                                  AutocompleteMatchType::kHistoryUrl);
   default_match.allowed_to_be_default_match = true;
   default_match.fill_into_edit = base::UTF8ToUTF16(suggestion_url.spec());
   default_match.contents = base::UTF8ToUTF16(suggestion_url.spec());
@@ -6593,7 +6606,7 @@ IN_PROC_BROWSER_TEST_F(DaoCommandBarBrowserTest,
   command_bar->SetUserInputAndInlineAutocompletionForTesting(typed_text, u"");
 
   AutocompleteMatch default_match(nullptr, 1000, false,
-                                  AutocompleteMatchType::HISTORY_URL);
+                                  AutocompleteMatchType::kHistoryUrl);
   default_match.allowed_to_be_default_match = true;
   default_match.fill_into_edit = base::UTF8ToUTF16(suggestion_url.spec());
   default_match.contents = base::UTF8ToUTF16(suggestion_url.spec());
@@ -6632,7 +6645,7 @@ IN_PROC_BROWSER_TEST_F(DaoCommandBarBrowserTest,
   command_bar->SetUserInputAndInlineAutocompletionForTesting(u"", u"");
 
   AutocompleteMatch zero_prefix_match(nullptr, 1000, false,
-                                      AutocompleteMatchType::HISTORY_URL);
+                                      AutocompleteMatchType::kHistoryUrl);
   zero_prefix_match.allowed_to_be_default_match = true;
   zero_prefix_match.fill_into_edit = u"github.com";
   zero_prefix_match.contents = u"github.com";
@@ -6674,7 +6687,7 @@ IN_PROC_BROWSER_TEST_F(
       typed_text, std::u16string(kGhost));
 
   AutocompleteMatch default_match(nullptr, 1000, false,
-                                  AutocompleteMatchType::HISTORY_URL);
+                                  AutocompleteMatchType::kHistoryUrl);
   default_match.allowed_to_be_default_match = true;
   default_match.fill_into_edit = typed_text + std::u16string(kGhost);
   default_match.contents = base::UTF8ToUTF16(suggestion_url.spec());
@@ -6740,7 +6753,7 @@ IN_PROC_BROWSER_TEST_F(DaoCommandBarBrowserTest,
       bar->SetUserInputAndInlineAutocompletionForTesting(
           base::UTF8ToUTF16(typed_url.spec()), u"");
       AutocompleteMatch match(nullptr, 1000, false,
-                              AutocompleteMatchType::HISTORY_URL);
+                              AutocompleteMatchType::kHistoryUrl);
       match.allowed_to_be_default_match = true;
       match.destination_url = GURL(typed_url.spec() + "?suggested");
       match.contents = match.fill_into_edit =
@@ -6801,7 +6814,7 @@ IN_PROC_BROWSER_TEST_F(DaoCommandBarBrowserTest,
       bar->ShowForNewTab();
       bar->SetUserInputAndInlineAutocompletionForTesting(typed_text, u"");
       AutocompleteMatch match(nullptr, 1000, false,
-                              AutocompleteMatchType::HISTORY_URL);
+                              AutocompleteMatchType::kHistoryUrl);
       match.allowed_to_be_default_match = true;
       match.destination_url = GURL(typed_url.spec() + "?suggested");
       match.contents = match.fill_into_edit =
@@ -6866,7 +6879,7 @@ IN_PROC_BROWSER_TEST_F(DaoCommandBarBrowserTest,
     bar->SetUserInputAndInlineAutocompletionForTesting(
         base::UTF8ToUTF16(typed_url), u"");
     AutocompleteMatch match(nullptr, 1000, false,
-                            AutocompleteMatchType::HISTORY_URL);
+                            AutocompleteMatchType::kHistoryUrl);
     match.allowed_to_be_default_match = true;
     match.destination_url = GURL(typed_url + "?docs");
     match.contents = match.fill_into_edit =
@@ -6914,7 +6927,7 @@ IN_PROC_BROWSER_TEST_F(DaoCommandBarBrowserTest,
   auto* field = FindDescendantViewOfClass<views::Textfield>(bar);
   ASSERT_NE(nullptr, field);
   AutocompleteMatch match(nullptr, 1000, false,
-                          AutocompleteMatchType::HISTORY_URL);
+                          AutocompleteMatchType::kHistoryUrl);
   match.allowed_to_be_default_match = true;
   match.contents = match.fill_into_edit = u"github.com";
   match.destination_url = GURL("https://github.com/");
@@ -6940,7 +6953,7 @@ IN_PROC_BROWSER_TEST_F(DaoCommandBarBrowserTest,
     bar->ShowForNewTab();
     bar->SetUserInputAndInlineAutocompletionForTesting(u"git", u"");
     AutocompleteMatch match(nullptr, 1000, false,
-                            AutocompleteMatchType::HISTORY_URL);
+                            AutocompleteMatchType::kHistoryUrl);
     match.allowed_to_be_default_match = true;
     match.contents = match.fill_into_edit = u"github.com";
     match.destination_url = GURL("https://github.com/");
@@ -6976,7 +6989,7 @@ IN_PROC_BROWSER_TEST_F(DaoCommandBarBrowserTest,
     bar->ShowForNewTab();
     bar->SetUserInputAndInlineAutocompletionForTesting(u"git", u"");
     AutocompleteMatch match(nullptr, 1000, false,
-                            AutocompleteMatchType::HISTORY_URL);
+                            AutocompleteMatchType::kHistoryUrl);
     match.allowed_to_be_default_match = true;
     match.contents = match.fill_into_edit = u"github.com";
     match.destination_url = GURL("https://github.com/");
@@ -7031,7 +7044,7 @@ IN_PROC_BROWSER_TEST_F(DaoCommandBarBrowserTest,
     bar->ShowForNewTab();
     bar->SetUserInputAndInlineAutocompletionForTesting(u"git", u"");
     AutocompleteMatch match(nullptr, 1000, false,
-                            AutocompleteMatchType::HISTORY_URL);
+                            AutocompleteMatchType::kHistoryUrl);
     match.allowed_to_be_default_match = true;
     match.contents = match.fill_into_edit = u"github.com";
     match.destination_url = GURL("https://github.com/");
@@ -7070,7 +7083,7 @@ IN_PROC_BROWSER_TEST_F(DaoCommandBarBrowserTest,
   bar->ShowForNewTab();
   bar->SetUserInputAndInlineAutocompletionForTesting(u"query", u"");
   AutocompleteMatch match(nullptr, 1000, false,
-                          AutocompleteMatchType::SEARCH_SUGGEST);
+                          AutocompleteMatchType::kSearchSuggest);
   match.contents = match.fill_into_edit = u"dao browser";
   match.destination_url = GURL("https://example.com/search?q=dao+browser");
   bar->SetAutocompleteMatchesForTesting({match}, true);
@@ -7101,7 +7114,7 @@ IN_PROC_BROWSER_TEST_F(DaoCommandBarBrowserTest,
   bar->ShowForNewTab();
   bar->SetUserInputAndInlineAutocompletionForTesting(u"git", u"");
   AutocompleteMatch match(nullptr, 1000, false,
-                          AutocompleteMatchType::HISTORY_URL);
+                          AutocompleteMatchType::kHistoryUrl);
   match.allowed_to_be_default_match = true;
   match.contents = match.fill_into_edit = u"github.com";
   match.destination_url = GURL("https://github.com/");
@@ -7126,7 +7139,7 @@ IN_PROC_BROWSER_TEST_F(DaoCommandBarBrowserTest,
   command_bar->SetUserInputAndInlineAutocompletionForTesting(u"github", u"");
 
   AutocompleteMatch default_match(nullptr, 1000, false,
-                                  AutocompleteMatchType::HISTORY_URL);
+                                  AutocompleteMatchType::kHistoryUrl);
   default_match.allowed_to_be_default_match = true;
   default_match.fill_into_edit = u"github.com";
   default_match.contents = u"github.com";
@@ -7156,7 +7169,7 @@ IN_PROC_BROWSER_TEST_F(DaoCommandBarBrowserTest,
   command_bar->SetUserInputAndInlineAutocompletionForTesting(query, u"");
 
   AutocompleteMatch default_match(nullptr, 1000, false,
-                                  AutocompleteMatchType::SEARCH_WHAT_YOU_TYPED);
+                                  AutocompleteMatchType::kSearchWhatYouTyped);
   default_match.allowed_to_be_default_match = true;
   default_match.fill_into_edit = query;
   default_match.contents = query;
@@ -7187,7 +7200,7 @@ IN_PROC_BROWSER_TEST_F(DaoCommandBarBrowserTest,
   command_bar->SetUserInputAndInlineAutocompletionForTesting(question, u"");
 
   AutocompleteMatch default_match(nullptr, 1000, false,
-                                  AutocompleteMatchType::SEARCH_WHAT_YOU_TYPED);
+                                  AutocompleteMatchType::kSearchWhatYouTyped);
   default_match.allowed_to_be_default_match = true;
   default_match.fill_into_edit = question;
   default_match.contents = question;
@@ -7214,7 +7227,7 @@ IN_PROC_BROWSER_TEST_F(DaoCommandBarBrowserTest,
   command_bar->SetUserInputAndInlineAutocompletionForTesting(u"github", u"");
 
   AutocompleteMatch default_match(nullptr, 1000, false,
-                                  AutocompleteMatchType::HISTORY_URL);
+                                  AutocompleteMatchType::kHistoryUrl);
   default_match.allowed_to_be_default_match = true;
   default_match.fill_into_edit = u"github.com";
   default_match.contents = u"github.com";
@@ -7240,7 +7253,7 @@ IN_PROC_BROWSER_TEST_F(DaoCommandBarBrowserTest,
   command_bar->SetUserInputAndInlineAutocompletionForTesting(question, u"");
 
   AutocompleteMatch search_match(nullptr, 1000, false,
-                                 AutocompleteMatchType::SEARCH_WHAT_YOU_TYPED);
+                                 AutocompleteMatchType::kSearchWhatYouTyped);
   search_match.allowed_to_be_default_match = true;
   search_match.fill_into_edit = question;
   search_match.contents = question;
@@ -7250,7 +7263,7 @@ IN_PROC_BROWSER_TEST_F(DaoCommandBarBrowserTest,
       GURL("https://www.google.com/search?q=how+do+I+compare+these+tabs");
 
   AutocompleteMatch url_match(nullptr, 900, false,
-                              AutocompleteMatchType::HISTORY_URL);
+                              AutocompleteMatchType::kHistoryUrl);
   url_match.allowed_to_be_default_match = false;
   url_match.fill_into_edit = u"docs.dao.browser";
   url_match.contents = u"docs.dao.browser";
@@ -7259,7 +7272,7 @@ IN_PROC_BROWSER_TEST_F(DaoCommandBarBrowserTest,
   url_match.destination_url = GURL("https://docs.dao.browser/");
 
   AutocompleteMatch tab_match(nullptr, 800, false,
-                              AutocompleteMatchType::HISTORY_URL);
+                              AutocompleteMatchType::kHistoryUrl);
   tab_match.allowed_to_be_default_match = false;
   tab_match.fill_into_edit = u"dao://settings/dao";
   tab_match.contents = u"Dao Settings";
@@ -7337,14 +7350,14 @@ IN_PROC_BROWSER_TEST_F(DaoCommandBarBrowserTest,
   command_bar->SetUserInputAndInlineAutocompletionForTesting(u"dao", u"");
 
   AutocompleteMatch default_match(nullptr, 1000, false,
-                                  AutocompleteMatchType::SEARCH_WHAT_YOU_TYPED);
+                                  AutocompleteMatchType::kSearchWhatYouTyped);
   default_match.allowed_to_be_default_match = true;
   default_match.fill_into_edit = u"dao";
   default_match.contents = u"dao";
   default_match.destination_url = GURL("https://www.google.com/search?q=dao");
 
   AutocompleteMatch secondary_match(nullptr, 900, false,
-                                    AutocompleteMatchType::HISTORY_URL);
+                                    AutocompleteMatchType::kHistoryUrl);
   secondary_match.allowed_to_be_default_match = false;
   secondary_match.inline_autocompletion = u".com";
   secondary_match.fill_into_edit = u"dao.com";
@@ -7366,7 +7379,7 @@ IN_PROC_BROWSER_TEST_F(DaoCommandBarBrowserTest,
   command_bar->SetUserInputAndInlineAutocompletionForTesting(u"go", u"");
 
   AutocompleteMatch default_match(nullptr, 1000, false,
-                                  AutocompleteMatchType::HISTORY_URL);
+                                  AutocompleteMatchType::kHistoryUrl);
   default_match.allowed_to_be_default_match = true;
   default_match.fill_into_edit = u"google.com";
   default_match.contents = u"google.com";
@@ -7384,7 +7397,7 @@ IN_PROC_BROWSER_TEST_F(DaoCommandBarBrowserTest,
   ASSERT_NE(nullptr, field);
 
   AutocompleteMatch match(nullptr, 1000, false,
-                          AutocompleteMatchType::HISTORY_URL);
+                          AutocompleteMatchType::kHistoryUrl);
   match.allowed_to_be_default_match = true;
   match.destination_url = GURL("https://yatoon.ai/r/reader");
   match.contents = u"Yatoon Reader";
@@ -7431,7 +7444,7 @@ IN_PROC_BROWSER_TEST_F(DaoCommandBarBrowserTest,
   ASSERT_NE(nullptr, field);
 
   AutocompleteMatch match(nullptr, 1000, false,
-                          AutocompleteMatchType::HISTORY_URL);
+                          AutocompleteMatchType::kHistoryUrl);
   match.allowed_to_be_default_match = true;
   match.fill_into_edit = base::UTF8ToUTF16(target_url.spec());
   match.contents = match.fill_into_edit;
@@ -7480,7 +7493,7 @@ IN_PROC_BROWSER_TEST_F(DaoCommandBarBrowserTest,
     model->ActivateTabAt(0);
     bar->ShowForNewTab();
     bar->SetUserInputAndInlineAutocompletionForTesting(typed, u"");
-    AutocompleteMatch match(nullptr, 1000, false, AutocompleteMatchType::OPEN_TAB);
+    AutocompleteMatch match(nullptr, 1000, false, AutocompleteMatchType::kOpenTab);
     match.allowed_to_be_default_match = !explicit_selection;
     match.fill_into_edit = base::UTF8ToUTF16(target_url.spec());
     match.contents = match.fill_into_edit;
@@ -7517,7 +7530,7 @@ IN_PROC_BROWSER_TEST_F(DaoCommandBarBrowserTest,
   command_bar->SetUserInputAndInlineAutocompletionForTesting(u"go", u"");
 
   AutocompleteMatch default_match(nullptr, 1000, false,
-                                  AutocompleteMatchType::HISTORY_URL);
+                                  AutocompleteMatchType::kHistoryUrl);
   default_match.allowed_to_be_default_match = true;
   default_match.inline_autocompletion = u"ogle.com";
   default_match.fill_into_edit = u"google.com";
@@ -7545,7 +7558,7 @@ IN_PROC_BROWSER_TEST_F(
   command_bar->SetUserInputAndInlineAutocompletionForTesting(u"go", u"");
 
   AutocompleteMatch default_match(nullptr, 1000, false,
-                                  AutocompleteMatchType::HISTORY_URL);
+                                  AutocompleteMatchType::kHistoryUrl);
   default_match.allowed_to_be_default_match = true;
   default_match.inline_autocompletion = u"ogle.com";
   default_match.fill_into_edit = u"https://google.com";
@@ -7574,7 +7587,7 @@ IN_PROC_BROWSER_TEST_F(DaoCommandBarBrowserTest,
   command_bar->SetUserInputAndInlineAutocompletionForTesting(u"goo", u"");
 
   AutocompleteMatch default_match(nullptr, 1000, false,
-                                  AutocompleteMatchType::HISTORY_URL);
+                                  AutocompleteMatchType::kHistoryUrl);
   default_match.allowed_to_be_default_match = true;
   default_match.inline_autocompletion = u"gle.com";
   default_match.fill_into_edit = u"https://google.com";
@@ -7599,7 +7612,7 @@ IN_PROC_BROWSER_TEST_F(DaoCommandBarBrowserTest,
   command_bar->SetUserInputAndInlineAutocompletionForTesting(u"go", u"");
 
   AutocompleteMatch default_match(nullptr, 1000, false,
-                                  AutocompleteMatchType::HISTORY_URL);
+                                  AutocompleteMatchType::kHistoryUrl);
   default_match.allowed_to_be_default_match = true;
   default_match.inline_autocompletion = u"ogle.com";
   default_match.fill_into_edit = u"https://google.com";
@@ -7707,7 +7720,7 @@ IN_PROC_BROWSER_TEST_F(DaoCommandBarBrowserTest,
   command_bar->SetUserInputAndInlineAutocompletionForTesting(u"settings", u"");
 
   AutocompleteMatch search(nullptr, 1000, false,
-                           AutocompleteMatchType::SEARCH_WHAT_YOU_TYPED);
+                           AutocompleteMatchType::kSearchWhatYouTyped);
   search.allowed_to_be_default_match = true;
   search.fill_into_edit = u"settings";
   search.contents = u"settings";
@@ -7762,7 +7775,7 @@ IN_PROC_BROWSER_TEST_F(DaoCommandBarBrowserTest,
 
   command_bar->SetUserInputAndInlineAutocompletionForTesting(u"task m", u"");
   AutocompleteMatch search(nullptr, 1000, false,
-                           AutocompleteMatchType::SEARCH_WHAT_YOU_TYPED);
+                           AutocompleteMatchType::kSearchWhatYouTyped);
   search.allowed_to_be_default_match = true;
   search.fill_into_edit = u"task m";
   search.contents = u"task m";
@@ -7773,7 +7786,7 @@ IN_PROC_BROWSER_TEST_F(DaoCommandBarBrowserTest,
   const int command_id = command_bar->GetSelectedCommandIdForTesting();
 
   AutocompleteMatch match(nullptr, 1200, false,
-                          AutocompleteMatchType::HISTORY_URL);
+                          AutocompleteMatchType::kHistoryUrl);
   match.fill_into_edit = u"task manager docs";
   match.contents = u"task manager docs";
   match.destination_url = GURL("https://example.test/task-manager");
@@ -7795,7 +7808,7 @@ IN_PROC_BROWSER_TEST_F(
 
   command_bar->SetUserInputAndInlineAutocompletionForTesting(u"settings", u"");
   AutocompleteMatch settings_history(nullptr, 1000, false,
-                                     AutocompleteMatchType::HISTORY_URL);
+                                     AutocompleteMatchType::kHistoryUrl);
   settings_history.allowed_to_be_default_match = true;
   settings_history.fill_into_edit = u"settings.example/docs";
   settings_history.contents = u"settings.example/docs";
@@ -7816,13 +7829,13 @@ IN_PROC_BROWSER_TEST_F(
 
   command_bar->ContentsChanged(nullptr, u"git");
   AutocompleteMatch first_url(nullptr, 1100, false,
-                              AutocompleteMatchType::HISTORY_URL);
+                              AutocompleteMatchType::kHistoryUrl);
   first_url.allowed_to_be_default_match = true;
   first_url.fill_into_edit = u"github.com";
   first_url.contents = u"github.com";
   first_url.destination_url = GURL("https://github.com/");
   AutocompleteMatch selected_url(nullptr, 1000, false,
-                                 AutocompleteMatchType::HISTORY_URL);
+                                 AutocompleteMatchType::kHistoryUrl);
   selected_url.fill_into_edit = u"gitlab.com";
   selected_url.contents = u"gitlab.com";
   selected_url.destination_url = GURL("https://gitlab.com/");
@@ -7833,7 +7846,7 @@ IN_PROC_BROWSER_TEST_F(
   ASSERT_EQ(u"gitlab.com", command_bar->GetSelectionPreviewTextForTesting());
 
   AutocompleteMatch new_first_url(nullptr, 1200, false,
-                                  AutocompleteMatchType::HISTORY_URL);
+                                  AutocompleteMatchType::kHistoryUrl);
   new_first_url.allowed_to_be_default_match = true;
   new_first_url.fill_into_edit = u"git-scm.com";
   new_first_url.contents = u"git-scm.com";
@@ -7978,7 +7991,7 @@ IN_PROC_BROWSER_TEST_F(DaoCommandBarBrowserTest,
                                                              u".example/path");
 
   AutocompleteMatch history_url(nullptr, 1200, false,
-                                AutocompleteMatchType::HISTORY_URL);
+                                AutocompleteMatchType::kHistoryUrl);
   history_url.allowed_to_be_default_match = true;
   history_url.inline_autocompletion = u".example/path";
   history_url.fill_into_edit = u"settings.example/path";
@@ -8961,7 +8974,7 @@ IN_PROC_BROWSER_TEST_F(DaoSplitViewBrowserTest,
   browser_view->DeprecatedLayoutImmediately();
   EXPECT_EQ(content_card, host->GetBoundsInScreen());
   EXPECT_EQ(host->GetLocalBounds(), split_view->bounds());
-  EXPECT_EQ(nullptr, browser_view->contents_web_view()->web_contents());
+  EXPECT_EQ(nullptr, browser_view->GetActiveContentsWebView()->web_contents());
   EXPECT_TRUE(split_view->GetCanProcessEventsWithinSubtree());
   for (content::WebContents* contents : {first, second}) {
     EXPECT_EQ(content::Visibility::VISIBLE, contents->GetVisibility());
@@ -8978,7 +8991,7 @@ IN_PROC_BROWSER_TEST_F(DaoSplitViewBrowserTest,
   split_view->UnsplitKeepingPane(first);
   browser_view->DeprecatedLayoutImmediately();
   EXPECT_FALSE(split_view->IsSplitActive());
-  EXPECT_EQ(first, browser_view->contents_web_view()->web_contents());
+  EXPECT_EQ(first, browser_view->GetActiveContentsWebView()->web_contents());
   EXPECT_FALSE(split_view->GetCanProcessEventsWithinSubtree());
   EXPECT_EQ(viewport, host->GetBoundsInScreen());
   EXPECT_EQ(host->GetLocalBounds(), split_view->bounds());
@@ -9095,14 +9108,14 @@ IN_PROC_BROWSER_TEST_F(DaoSplitViewBrowserTest,
   ASSERT_NE(first, single_tab);
   ASSERT_NE(second, single_tab);
   ASSERT_FALSE(split_view->IsSplitActive());
-  ASSERT_EQ(single_tab, browser_view->contents_web_view()->web_contents());
+  ASSERT_EQ(single_tab, browser_view->GetActiveContentsWebView()->web_contents());
 
   model->ActivateTabAt(model->GetIndexOfWebContents(first));
 
   EXPECT_TRUE(split_view->IsSplitActive());
   EXPECT_EQ(2, split_view->PaneCount());
-  EXPECT_NE(first, browser_view->contents_web_view()->web_contents());
-  EXPECT_NE(second, browser_view->contents_web_view()->web_contents());
+  EXPECT_NE(first, browser_view->GetActiveContentsWebView()->web_contents());
+  EXPECT_NE(second, browser_view->GetActiveContentsWebView()->web_contents());
 }
 
 IN_PROC_BROWSER_TEST_F(DaoSplitViewBrowserTest,
@@ -9154,9 +9167,9 @@ IN_PROC_BROWSER_TEST_F(DaoSplitViewBrowserTest,
   EXPECT_TRUE(restored_split_view->ContainsWebContents(restored_first));
   EXPECT_TRUE(restored_split_view->ContainsWebContents(restored_second));
   EXPECT_NE(restored_first,
-            restored_browser_view->contents_web_view()->web_contents());
+            restored_browser_view->GetActiveContentsWebView()->web_contents());
   EXPECT_NE(restored_second,
-            restored_browser_view->contents_web_view()->web_contents());
+            restored_browser_view->GetActiveContentsWebView()->web_contents());
 }
 
 IN_PROC_BROWSER_TEST_F(DaoSplitViewBrowserTest,
@@ -15736,9 +15749,12 @@ IN_PROC_BROWSER_TEST_F(DaoAgentCursorViewBrowserTest,
   }
   TabStripModel* model = browser()->tab_strip_model();
   content::WebContents* original = model->GetActiveWebContents();
-  chrome::AddTabAt(browser(), GURL(url::kAboutBlankURL), -1, false);
-  content::WebContents* next = model->GetWebContentsAt(model->count() - 1);
+  content::WebContents* next = chrome::AddAndReturnTabAt(
+      browser(), GURL(url::kAboutBlankURL), -1, /*foreground=*/false);
+  ASSERT_TRUE(next);
+  ASSERT_NE(original, next);
   ASSERT_TRUE(content::WaitForLoadStop(next));
+  ASSERT_EQ(original, model->GetActiveWebContents());
   DaoAgentLockTabHelper::LockContents(original);
   DaoAgentLockTabHelper::LockContents(next);
   DaoAgentCursorView* cursor = GetBrowserView(browser())->dao_agent_cursor();
@@ -15829,6 +15845,11 @@ IN_PROC_BROWSER_TEST_F(DaoAgentCursorViewBrowserTest,
   BrowserView* browser_view = GetBrowserView(browser());
   content::WebContents* target =
       browser()->tab_strip_model()->GetActiveWebContents();
+  ui_test_utils::OpenNewEmptyWindowAndWaitUntilActivated(
+      browser()->GetProfile());
+  ASSERT_EQ(target, browser_view->GetActiveWebContents());
+  ASSERT_TRUE(browser_view->IsVisible());
+  ASSERT_FALSE(browser_view->IsMinimized());
   ASSERT_FALSE(browser_view->IsActive());
   EXPECT_FALSE(CanAnimateAgentCursorForTarget(target));
 }

@@ -40,6 +40,7 @@
 #include "net/http/http_status_code.h"
 #include "net/test/embedded_test_server/http_request.h"
 #include "net/test/embedded_test_server/http_response.h"
+#include "testing/gmock/include/gmock/gmock.h"
 #include "third_party/blink/public/mojom/devtools/console_message.mojom-shared.h"
 #include "ui/base/page_transition_types.h"
 #include "ui/views/controls/webview/webview.h"
@@ -1935,43 +1936,49 @@ IN_PROC_BROWSER_TEST_F(DaoHomeBrowserTest,
 
 IN_PROC_BROWSER_TEST_F(DaoHomeBrowserTest,
                        HistoryMaterialBelongsToExactOwnerPromptAndAgentTurn) {
+  using testing::Pointee;
+  using testing::StrEq;
+
   ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), GURL("dao://home/")));
-  content::WebContents* home_contents = active_contents();
+  content::WebContents* first_home = active_contents();
   DaoHomeProjectService* service =
       DaoHomeProjectServiceFactory::GetForProfile(browser()->GetProfile());
+  service->SetHistoryBootstrapBrief(first_home->GetWeakPtr(), "first-claim",
+                                    HistoryBootstrapBrief());
   ASSERT_TRUE(
       AddTabAtIndex(-1, GURL("dao://home/"), ui::PAGE_TRANSITION_TYPED));
+  content::WebContents* home_contents = active_contents();
+  ASSERT_NE(first_home, home_contents);
   content::WebContents* agent_contents = LoadAgentWebUI();
-  const int home_index =
-      browser()->tab_strip_model()->GetIndexOfWebContents(home_contents);
-  ASSERT_NE(TabStripModel::kNoTab, home_index);
-  service->SetHistoryBootstrapBrief(home_contents->GetWeakPtr(),
-                                    "history-claim", HistoryBootstrapBrief());
 
   content::EvalJsResult cross_document = content::EvalJs(agent_contents, R"js(
     (async () => {
       const {callNative} = await import('./agent_bridge.js');
       const result = await callNative(
-          'beginAgentTurn', {historyClaimToken: 'history-claim'});
+          'beginAgentTurn', {historyClaimToken: 'first-claim'});
       await callNative('endAgentTurn', {turnId: result.turnId});
-      return result.homeContext || {};
+      return result.homeContext;
     })()
   )js");
-  ASSERT_TRUE(cross_document.is_dict());
+  ASSERT_TRUE(cross_document.is_dict()) << cross_document;
   EXPECT_FALSE(cross_document.ExtractDict().FindString("bootstrapKind"));
+  EXPECT_FALSE(service->ClaimHistoryBootstrap(first_home, "first-claim",
+                                              "late-turn"));
 
-  browser()->tab_strip_model()->ActivateTabAt(home_index);
-  ASSERT_EQ(home_contents, active_contents());
+  service->SetHistoryBootstrapBrief(home_contents->GetWeakPtr(),
+                                    "history-claim", HistoryBootstrapBrief());
+  EXPECT_FALSE(service->ClaimHistoryBootstrap(first_home, "history-claim",
+                                              "wrong-owner-turn"));
 
   content::EvalJsResult missing_claim = content::EvalJs(agent_contents, R"js(
     (async () => {
       const {callNative} = await import('./agent_bridge.js');
       const result = await callNative('beginAgentTurn');
       await callNative('endAgentTurn', {turnId: result.turnId});
-      return result.homeContext || {};
+      return result.homeContext;
     })()
   )js");
-  ASSERT_TRUE(missing_claim.is_dict());
+  ASSERT_TRUE(missing_claim.is_dict()) << missing_claim;
   EXPECT_FALSE(missing_claim.ExtractDict().FindString("bootstrapKind"));
 
   content::EvalJsResult wrong_claim = content::EvalJs(agent_contents, R"js(
@@ -1980,10 +1987,10 @@ IN_PROC_BROWSER_TEST_F(DaoHomeBrowserTest,
       const result = await callNative(
           'beginAgentTurn', {historyClaimToken: 'wrong-claim'});
       await callNative('endAgentTurn', {turnId: result.turnId});
-      return result.homeContext || {};
+      return result.homeContext;
     })()
   )js");
-  ASSERT_TRUE(wrong_claim.is_dict());
+  ASSERT_TRUE(wrong_claim.is_dict()) << wrong_claim;
   EXPECT_FALSE(wrong_claim.ExtractDict().FindString("bootstrapKind"));
 
   content::EvalJsResult exact_claim = content::EvalJs(agent_contents, R"js(
@@ -2000,18 +2007,19 @@ IN_PROC_BROWSER_TEST_F(DaoHomeBrowserTest,
         await callNative('endAgentTurn', {turnId: result.turnId});
       }
       return {
-        homeContext: result.homeContext || {},
+        homeContext: result.homeContext,
         brief,
         secondConsume,
       };
     })()
   )js");
-  ASSERT_TRUE(exact_claim.is_dict());
+  ASSERT_TRUE(exact_claim.is_dict()) << exact_claim;
   const base::DictValue& exact_claim_result = exact_claim.ExtractDict();
   const base::DictValue* exact_home_context =
       exact_claim_result.FindDict("homeContext");
-  ASSERT_TRUE(exact_home_context);
-  EXPECT_EQ("history", *exact_home_context->FindString("bootstrapKind"));
+  ASSERT_TRUE(exact_home_context) << exact_claim;
+  ASSERT_THAT(exact_home_context->FindString("bootstrapKind"),
+              Pointee(StrEq("history"))) << exact_claim;
 
   const base::DictValue* brief = exact_claim_result.FindDict("brief");
   ASSERT_TRUE(brief);
@@ -2022,21 +2030,28 @@ IN_PROC_BROWSER_TEST_F(DaoHomeBrowserTest,
   ASSERT_TRUE(launch_targets);
   ASSERT_EQ(2u, launch_targets->size());
   const base::DictValue& launch_target = (*launch_targets)[0].GetDict();
-  EXPECT_EQ("github", *launch_target.FindString("id"));
-  EXPECT_EQ("GitHub", *launch_target.FindString("label_hint"));
-  EXPECT_EQ("https://github.com/", *launch_target.FindString("url"));
-  EXPECT_EQ("development", *launch_target.FindString("category_hint"));
-  EXPECT_EQ("launch_and_feed", *launch_target.FindString("source_eligibility"));
+  EXPECT_THAT(launch_target.FindString("id"), Pointee(StrEq("github")));
+  EXPECT_THAT(launch_target.FindString("label_hint"),
+              Pointee(StrEq("GitHub")));
+  EXPECT_THAT(launch_target.FindString("url"),
+              Pointee(StrEq("https://github.com/")));
+  EXPECT_THAT(launch_target.FindString("category_hint"),
+              Pointee(StrEq("development")));
+  EXPECT_THAT(launch_target.FindString("source_eligibility"),
+              Pointee(StrEq("launch_and_feed")));
   const base::ListValue* source_candidates =
       brief->FindList("source_candidates");
   ASSERT_TRUE(source_candidates);
   ASSERT_EQ(2u, source_candidates->size());
   const base::DictValue& source_candidate = (*source_candidates)[0].GetDict();
-  EXPECT_EQ("github", *source_candidate.FindString("launch_target_id"));
-  EXPECT_EQ("page_feed", *source_candidate.FindString("connector_kind_hint"));
-  EXPECT_EQ("https://github.com/",
-            *source_candidate.FindString("collection_url"));
-  EXPECT_EQ("site_feed", *source_candidate.FindString("content_intent"));
+  EXPECT_THAT(source_candidate.FindString("launch_target_id"),
+              Pointee(StrEq("github")));
+  EXPECT_THAT(source_candidate.FindString("connector_kind_hint"),
+              Pointee(StrEq("page_feed")));
+  EXPECT_THAT(source_candidate.FindString("collection_url"),
+              Pointee(StrEq("https://github.com/")));
+  EXPECT_THAT(source_candidate.FindString("content_intent"),
+              Pointee(StrEq("site_feed")));
 
   const base::DictValue* second_consume =
       exact_claim_result.FindDict("secondConsume");
@@ -2049,10 +2064,10 @@ IN_PROC_BROWSER_TEST_F(DaoHomeBrowserTest,
       const result = await callNative(
           'beginAgentTurn', {historyClaimToken: 'history-claim'});
       await callNative('endAgentTurn', {turnId: result.turnId});
-      return result.homeContext || {};
+      return result.homeContext;
     })()
   )js");
-  ASSERT_TRUE(reused_claim.is_dict());
+  ASSERT_TRUE(reused_claim.is_dict()) << reused_claim;
   EXPECT_FALSE(reused_claim.ExtractDict().FindString("bootstrapKind"));
 
   service->SetHistoryBootstrapBrief(home_contents->GetWeakPtr(),

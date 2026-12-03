@@ -15,6 +15,7 @@
 #include "chrome/browser/tab_list/constants.h"
 #include "chrome/browser/tab_list/tab_list_interface.h"
 #include "chrome/browser/tab_list/tab_removed_reason.h"
+#include "chrome/browser/ui/browser_tabstrip.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
 #include "chrome/browser/ui/browser_window/public/profile_browser_collection.h"
@@ -598,14 +599,17 @@ bool DaoAgentSpace::OpenResultTab(BrowserWindowInterface* target,
   if (activated) {
     return true;
   }
-  TabListInterface* tabs = TabListInterface::From(target);
-  tabs::TabInterface* opened =
-      tabs ? tabs->OpenTab(url, tab_list::kNoTabIndex, /*foreground=*/true)
-           : nullptr;
+  if (!TabListInterface::From(target)) {
+    return false;
+  }
+  content::WebContents* opened = chrome::AddAndReturnTabAt(
+      target, url, tab_list::kNoTabIndex, /*foreground=*/true);
   if (!opened) {
     return false;
   }
-  reopened_tabs_.insert_or_assign(std::string(tab_id), opened->GetHandle());
+  reopened_tabs_.insert_or_assign(
+      std::string(tab_id),
+      tabs::TabInterface::GetFromContents(opened)->GetHandle());
   return true;
 }
 

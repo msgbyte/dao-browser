@@ -18,7 +18,6 @@
 #include "chrome/browser/ui/navigator/browser_navigator_params.h"
 #include "chrome/browser/ui/views/frame/browser_view.h"
 #include "chrome/browser/ui/views/frame/multi_contents_view.h"
-#include "chrome/browser/ui/views/frame/contents_web_view.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_ui.h"
 #include "content/public/common/url_constants.h"
@@ -860,9 +859,9 @@ void DaoSidebarView::OnImplicitAnimationsCompleted() {
       bv->multi_contents_view()->InvalidateLayout();
       bv->multi_contents_view()->DeprecatedLayoutImmediately();
     }
-    if (bv->contents_web_view()) {
-      bv->contents_web_view()->InvalidateLayout();
-      bv->contents_web_view()->DeprecatedLayoutImmediately();
+    if (bv->GetActiveContentsWebView()) {
+      bv->GetActiveContentsWebView()->InvalidateLayout();
+      bv->GetActiveContentsWebView()->DeprecatedLayoutImmediately();
     }
     if (bv->dao_split_view()) {
       bv->dao_split_view()->InvalidateLayout();

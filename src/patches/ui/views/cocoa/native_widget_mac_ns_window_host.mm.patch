@@ -1,32 +1,27 @@
 diff --git a/ui/views/cocoa/native_widget_mac_ns_window_host.mm b/ui/views/cocoa/native_widget_mac_ns_window_host.mm
+index f54fa5d29f7a..db9b82f8f6dd 100644
 --- a/ui/views/cocoa/native_widget_mac_ns_window_host.mm
 +++ b/ui/views/cocoa/native_widget_mac_ns_window_host.mm
-@@ -701,6 +701,19 @@
+@@ -704,6 +704,12 @@ void NativeWidgetMacNSWindowHost::CreateCompositor(
        base::BindOnce(lambda, base::Unretained(this)));
  }
  
 +void NativeWidgetMacNSWindowHost::SetCompositorActiveWhileHidden(
 +    bool active) {
 +  compositor_active_while_hidden_ = active;
-+  if (!compositor_ || is_visible_) {
-+    return;
-+  }
-+  if (active) {
-+    compositor_->Unsuspend();
-+  } else if (!display::Screen::Get()->IsHeadless()) {
-+    compositor_->Suspend();
-+  }
++  UpdateCompositorVisibility();
 +}
 +
  void NativeWidgetMacNSWindowHost::UpdateCompositorProperties() {
    if (!compositor_) {
      return;
-@@ -1125,7 +1138,7 @@
-       }
-       compositor_->Unsuspend();
-       layer()->SchedulePaint(layer()->bounds());
--    } else {
-+    } else if (!compositor_active_while_hidden_) {
-       compositor_->Suspend();
-       if (base::FeatureList::IsEnabled(
-               views::features::kNotifyCompositorOfWindowVisibilityOnMacOs)) {
+@@ -1133,7 +1139,8 @@ void NativeWidgetMacNSWindowHost::UpdateCompositorVisibility() {
+   if (!compositor_) {
+     return;
+   }
+-  const bool visible = is_visible_ || video_capture_count_ > 0;
++  const bool visible =
++      is_visible_ || video_capture_count_ > 0 || compositor_active_while_hidden_;
+   const bool was_layer_visible = layer()->visible();
+   layer()->SetVisible(visible);
+   if (visible) {

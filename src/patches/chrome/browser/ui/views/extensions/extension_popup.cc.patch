@@ -1,18 +1,24 @@
 diff --git a/chrome/browser/ui/views/extensions/extension_popup.cc b/chrome/browser/ui/views/extensions/extension_popup.cc
+index f209fe05f1e8..5d97c0942d61 100644
 --- a/chrome/browser/ui/views/extensions/extension_popup.cc
 +++ b/chrome/browser/ui/views/extensions/extension_popup.cc
-@@ -7,8 +7,10 @@
+@@ -7,6 +7,7 @@
  #include "base/check.h"
  #include "base/functional/bind.h"
  #include "base/memory/raw_ptr.h"
 +#include "base/strings/utf_string_conversions.h"
+ #include "base/task/single_thread_task_runner.h"
  #include "chrome/browser/devtools/devtools_window.h"
  #include "chrome/browser/extensions/extension_view_host.h"
+@@ -17,6 +18,7 @@
+ #include "components/web_modal/web_modal_utils.h"
+ #include "content/public/browser/browser_context.h"
+ #include "content/public/browser/web_contents.h"
 +#include "extensions/common/extension.h"
- #include "chrome/browser/ui/tabs/tab_strip_model.h"
- #include "chrome/browser/ui/views/extensions/security_dialog_tracker.h"
- #include "chrome/browser/ui/views/frame/browser_view.h"
-@@ -283,7 +285,16 @@
+ #include "ui/base/metadata/metadata_impl_macros.h"
+ #include "ui/base/mojom/dialog_button.mojom.h"
+ #include "ui/gfx/geometry/insets.h"
+@@ -268,7 +270,16 @@ ExtensionPopup::ExtensionPopup(
        deferred_close_weak_ptr_factory_(this) {
    g_last_popup_for_testing = this;
    SetButtons(static_cast<int>(ui::mojom::DialogButton::kNone));

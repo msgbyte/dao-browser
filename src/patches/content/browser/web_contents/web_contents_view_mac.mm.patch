@@ -1,7 +1,8 @@
 diff --git a/content/browser/web_contents/web_contents_view_mac.mm b/content/browser/web_contents/web_contents_view_mac.mm
+index f6a08d0394f2..d6c039fbfa6e 100644
 --- a/content/browser/web_contents/web_contents_view_mac.mm
 +++ b/content/browser/web_contents/web_contents_view_mac.mm
-@@ -669,16 +669,19 @@
+@@ -690,16 +690,19 @@ bool WebContentsViewMac::DragPromisedFileTo(
  
  void WebContentsViewMac::EndDrag(uint32_t drag_operation,
                                   const gfx::PointF& local_point,
@@ -23,8 +24,8 @@ diff --git a/content/browser/web_contents/web_contents_view_mac.mm b/content/bro
 +                                        bool ended_by_mouse_release) {
    // Validate internal members are non-null as this method can be called
    // asynchronously.
-   if (!web_contents_ || !drag_source_start_rwh_) {
-@@ -710,6 +713,12 @@
+   if (!web_contents_) {
+@@ -733,6 +736,12 @@ void WebContentsViewMac::PerformEndDrag(uint32_t drag_operation,
        static_cast<ui::mojom::DragOperation>(drag_operation),
        drag_source_start_rwh_.get());
  
@@ -37,7 +38,7 @@ diff --git a/content/browser/web_contents/web_contents_view_mac.mm b/content/bro
    drag_source_start_rwh_.reset();
  }
  
-@@ -799,9 +808,16 @@
+@@ -823,9 +832,16 @@ void WebContentsViewMac::ViewsHostableAttach(
  }
  
  void WebContentsViewMac::ViewsHostableDetach() {

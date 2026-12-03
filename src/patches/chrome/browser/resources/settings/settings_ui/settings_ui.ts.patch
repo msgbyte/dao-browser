@@ -1,4 +1,5 @@
 diff --git a/chrome/browser/resources/settings/settings_ui/settings_ui.ts b/chrome/browser/resources/settings/settings_ui/settings_ui.ts
+index 4045d31d2e85..cd67e306b701 100644
 --- a/chrome/browser/resources/settings/settings_ui/settings_ui.ts
 +++ b/chrome/browser/resources/settings/settings_ui/settings_ui.ts
 @@ -10,8 +10,6 @@
@@ -10,7 +11,7 @@ diff --git a/chrome/browser/resources/settings/settings_ui/settings_ui.ts b/chro
  import 'chrome://resources/cr_elements/cr_toolbar/cr_toolbar_search_field.js';
  import 'chrome://resources/cr_elements/cr_page_host_style.css.js';
  import 'chrome://resources/cr_elements/icons.html.js';
-@@ -26,12 +24,9 @@
+@@ -26,12 +24,9 @@ import '../settings_vars.css.js';
  
  import type {SettingsPrefsElement} from '/shared/settings/prefs/prefs.js';
  import {ColorChangeUpdater, COLORS_CSS_SELECTOR} from 'chrome://resources/cr_components/color_change_listener/colors_css_updater.js';
@@ -24,7 +25,7 @@ diff --git a/chrome/browser/resources/settings/settings_ui/settings_ui.ts b/chro
  import {PolymerElement} from 'chrome://resources/polymer/v3_0/polymer/polymer_bundled.min.js';
  
  import {ActiveTimer} from '../active_timer.js';
-@@ -45,21 +40,26 @@
+@@ -46,22 +41,26 @@ import type {SettingsMenuElement} from '../settings_menu/settings_menu.js';
  
  import {getTemplate} from './settings_ui.html.js';
  
@@ -46,6 +47,7 @@ diff --git a/chrome/browser/resources/settings/settings_ui/settings_ui.ts b/chro
      container: HTMLElement,
 -    drawer: CrDrawerElement,
 -    drawerTemplate: DomIf,
+-    left: HTMLElement,
      leftMenu: SettingsMenuElement,
      main: SettingsMainElement,
 +    searchField: CrToolbarSearchFieldElement,
@@ -54,7 +56,7 @@ diff --git a/chrome/browser/resources/settings/settings_ui/settings_ui.ts b/chro
      prefs: SettingsPrefsElement,
    };
  }
-@@ -90,11 +90,6 @@
+@@ -92,28 +91,18 @@ export class SettingsUiElement extends SettingsUiElementBase {
          value: false,
        },
  
@@ -66,22 +68,29 @@ diff --git a/chrome/browser/resources/settings/settings_ui/settings_ui.ts b/chro
        lastSearchQuery_: {
          type: String,
          value: '',
-@@ -104,8 +99,9 @@
+       },
+-
+-      isSettingsRefresh2026_: {
+-        type: Boolean,
+-        value: () => loadTimeData.getString('settingsRefresh2026') !== '',
+-      },
+     };
+   }
  
    declare prefs: Record<string, unknown>;
    declare private toolbarSpinnerActive_: boolean;
 -  declare private narrow_: boolean;
    declare private lastSearchQuery_: string;
+-  declare private isSettingsRefresh2026_: boolean;
 +  private searchPromise_: Promise<void> = Promise.resolve();
 +  private searchDebounceTimer_: number|null = null;
  
    private activeTimer_: ActiveTimer|null = null;
  
-@@ -117,15 +113,6 @@
- 
+@@ -129,15 +118,6 @@ export class SettingsUiElement extends SettingsUiElementBase {
    override ready() {
      super.ready();
--
+ 
 -    // Lazy-create the drawer the first time it is opened or swiped into view.
 -    listenOnce(this.$.drawer, 'cr-drawer-opening', () => {
 -      this.$.drawerTemplate.if = true;
@@ -90,10 +99,11 @@ diff --git a/chrome/browser/resources/settings/settings_ui/settings_ui.ts b/chro
 -    window.addEventListener('popstate', () => {
 -      this.$.drawer.cancel();
 -    });
- 
+-
      window.CrPolicyStrings = {
        controlledSettingExtension:
-@@ -195,6 +182,9 @@
+           loadTimeData.getString('controlledSettingExtension'),
+@@ -210,6 +190,9 @@ export class SettingsUiElement extends SettingsUiElementBase {
      this.$.scrollableShadow.classList.toggle(
          'force-on', route === routes.PRIVACY_GUIDE || route.depth > 1);
  
@@ -103,7 +113,7 @@ diff --git a/chrome/browser/resources/settings/settings_ui/settings_ui.ts b/chro
      const urlSearchQuery =
          Router.getInstance().getQueryParameters().get('search') || '';
      if (urlSearchQuery === this.lastSearchQuery_) {
-@@ -203,9 +193,7 @@
+@@ -218,9 +201,7 @@ export class SettingsUiElement extends SettingsUiElementBase {
  
      this.lastSearchQuery_ = urlSearchQuery;
  
@@ -114,7 +124,7 @@ diff --git a/chrome/browser/resources/settings/settings_ui/settings_ui.ts b/chro
  
      // If the search was initiated by directly entering a search URL, need to
      // sync the URL parameter to the textbox.
-@@ -215,7 +203,7 @@
+@@ -230,7 +211,7 @@ export class SettingsUiElement extends SettingsUiElementBase {
        searchField.setValue(urlSearchQuery, true /* noEvent */);
      }
  
@@ -123,7 +133,7 @@ diff --git a/chrome/browser/resources/settings/settings_ui/settings_ui.ts b/chro
    }
  
    // Override FindShortcutMixin methods.
-@@ -223,21 +211,91 @@
+@@ -238,23 +219,93 @@ export class SettingsUiElement extends SettingsUiElementBase {
      if (modalContextOpen) {
        return false;
      }
@@ -144,8 +154,8 @@ diff --git a/chrome/browser/resources/settings/settings_ui/settings_ui.ts b/chro
  
    private onRefreshPref_(e: CustomEvent<string>) {
      return this.$.prefs.refresh(e.detail);
-+  }
-+
+   }
+ 
 +  private isOverviewRoute_(route: Route): boolean {
 +    return route !== routes.ABOUT && !route.isNavigableDialog &&
 +        !route.isSubpage();
@@ -218,10 +228,12 @@ diff --git a/chrome/browser/resources/settings/settings_ui/settings_ui.ts b/chro
 +    url.pathname = '/';
 +    url.hash = section;
 +    window.history.replaceState(window.history.state, '', url);
-   }
- 
++  }
++
    /**
-@@ -248,6 +306,24 @@
+    * Handles the 'search-changed' event fired from the toolbar.
+    */
+@@ -263,6 +314,24 @@ export class SettingsUiElement extends SettingsUiElementBase {
      if (query.length > MAX_QUERY_LENGTH) {
        query = query.substring(0, MAX_QUERY_LENGTH);
      }
@@ -246,8 +258,8 @@ diff --git a/chrome/browser/resources/settings/settings_ui/settings_ui.ts b/chro
      Router.getInstance().navigateTo(
          routes.BASIC,
          query.length > 0 ?
-@@ -256,70 +332,6 @@
-         /* removeSearch */ true);
+@@ -286,85 +355,6 @@ export class SettingsUiElement extends SettingsUiElementBase {
+     this.searchMetricsRecorder_.onSearchResultInteraction();
    }
  
 -  /**
@@ -285,7 +297,22 @@ diff --git a/chrome/browser/resources/settings/settings_ui/settings_ui.ts b/chro
 -    });
 -  }
 -
+-  private getLeftMenuHidden_(): boolean {
+-    return this.narrow_ && !this.isSettingsRefresh2026_;
+-  }
+-
+-  private getLeftMenuCollapsed_(): boolean {
+-    return this.narrow_ && this.isSettingsRefresh2026_;
+-  }
+-
 -  private onNarrowChanged_() {
+-    // In SettingsRefresh2026, the left menu collapses instead of hiding and
+-    // the drawer menu is not used, so focus does not need to move to the
+-    // toolbar drawer button.
+-    if (this.isSettingsRefresh2026_) {
+-      return;
+-    }
+-
 -    if (this.$.drawer.open && !this.narrow_) {
 -      this.$.drawer.close();
 -    }

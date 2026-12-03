@@ -1,17 +1,18 @@
 diff --git a/chrome/test/BUILD.gn b/chrome/test/BUILD.gn
+index c71ffc189bf8..4d8113782c55 100644
 --- a/chrome/test/BUILD.gn
 +++ b/chrome/test/BUILD.gn
-@@ -1633,6 +1633,9 @@
- 
+@@ -1621,6 +1621,9 @@ if (!is_android) {
      deps = [
        ":platform_browser_tests",
+       ":test_interfaces",
 +      "//chrome/browser/ui:dao_browser_tests",
 +      # Dao MV2 Support: wire dao_legacy_mv2_tests into the main browser_tests target.
 +      "//dao/browser/extensions/legacy_mv2:dao_legacy_mv2_tests",
        ":test_support",
        ":test_support_ui",
        "//base",
-@@ -4850,6 +4853,8 @@
+@@ -4861,6 +4864,8 @@ test("unit_tests") {
      "//chrome/browser/actor:test_support",
      "//chrome/browser/actor:unit_tests",
      "//chrome/browser/actor/ui:unit_tests",

@@ -1,35 +1,36 @@
 diff --git a/chrome/test/data/webui/settings/settings_ui_test.ts b/chrome/test/data/webui/settings/settings_ui_test.ts
 --- a/chrome/test/data/webui/settings/settings_ui_test.ts
 +++ b/chrome/test/data/webui/settings/settings_ui_test.ts
-@@ -5,18 +5,15 @@
+@@ -5,18 +5,16 @@
  // clang-format off
  import {COLORS_CSS_SELECTOR} from 'chrome://resources/cr_components/color_change_listener/colors_css_updater.js';
  import {flush} from 'chrome://resources/polymer/v3_0/polymer/polymer_bundled.min.js';
 -import type {CrDrawerElement, CrToolbarElement, CrToolbarSearchFieldElement, SettingsUiElement} from 'chrome://settings/settings.js';
-+import type {CrToolbarSearchFieldElement, SettingsUiElement} from 'chrome://settings/settings.js';
- import {CrSettingsPrefs, loadTimeData, MAX_QUERY_LENGTH, Router, routes} from 'chrome://settings/settings.js';
+-import {CrSettingsPrefs, loadTimeData, MAX_QUERY_LENGTH, Router, routes} from 'chrome://settings/settings.js';
++import type {CrToolbarSearchFieldElement, SettingsUiElement} from '//settings/settings.js';
++import {CrSettingsPrefs, loadTimeData, MAX_QUERY_LENGTH, Router, routes} from '//settings/settings.js';
  import {assertEquals, assertFalse, assertNotEquals, assertTrue} from 'chrome://webui-test/chai_assert.js';
  import {flushTasks} from 'chrome://webui-test/polymer_test_util.js';
--import {eventToPromise} from 'chrome://webui-test/test_util.js';
+-import {eventToPromise, microtasksFinished, isVisible} from 'chrome://webui-test/test_util.js';
++import {eventToPromise, isVisible} from 'chrome://webui-test/test_util.js';
  // clang-format on
  
  /** @fileoverview Suite of tests for the Settings layout. */
--suite('SettingsUIToolbarAndDrawer', function() {
-+suite('SettingsUIOpenDesignShell', function() {
+ suite('SettingsUIToolbarAndDrawer', function() {
    let ui: SettingsUiElement;
 -  let toolbar: CrToolbarElement;
 -  let drawer: CrDrawerElement;
  
    setup(async function() {
      document.body.innerHTML = window.trustedTypes!.emptyHTML;
-@@ -24,60 +21,56 @@ suite('SettingsUIToolbarAndDrawer', function() {
+@@ -24,60 +22,56 @@
      document.body.appendChild(ui);
      await CrSettingsPrefs.initialized;
      flush();
 -    toolbar = ui.$.toolbar;
 -    drawer = ui.$.drawer;
-   });
- 
+-  });
+-
 -  test('showing menu in toolbar is dependent on narrow mode', async function() {
 -    assertTrue(!!toolbar);
 -    toolbar.narrow = true;
@@ -39,37 +40,16 @@ diff --git a/chrome/test/data/webui/settings/settings_ui_test.ts b/chrome/test/d
 -    toolbar.narrow = false;
 -    await toolbar.updateComplete;
 -    assertFalse(toolbar.showMenu);
-+  test('uses compact table of contents with integrated search', function() {
-+    assertTrue(!!ui.shadowRoot!.querySelector('#daoSettingsNavigation'));
-+    assertEquals(ui.$.leftMenu, ui.shadowRoot!.querySelector('#leftMenu'));
-+    assertEquals(
-+        ui.$.searchField, ui.shadowRoot!.querySelector('#searchField'));
-+    assertEquals(null, ui.shadowRoot!.querySelector('cr-toolbar'));
-+    assertEquals(null, ui.shadowRoot!.querySelector('cr-drawer'));
-+    assertEquals(null, ui.shadowRoot!.querySelector('#daoSettingsBrand'));
-+    assertEquals(null, ui.shadowRoot!.querySelector('#daoSettingsRailFooter'));
-   });
- 
+-  });
+-
 -  test('app drawer', async () => {
 -    assertEquals(null, ui.shadowRoot!.querySelector('cr-drawer settings-menu'));
 -    assertFalse(drawer.open);
-+  test('menu activation scrolls overview and updates hash', function() {
-+    const calls: Array<{section: string, behavior?: ScrollBehavior}> = [];
-+    ui.$.main.scrollToOverviewSection =
-+        (section: string, behavior?: ScrollBehavior) => {
-+          calls.push({section, behavior});
-+          return true;
-+        };
- 
+-
 -    const drawerOpened = eventToPromise('cr-drawer-opened', drawer);
 -    drawer.openDrawer();
 -    await drawerOpened;
-+    ui.$.leftMenu.dispatchEvent(new CustomEvent('settings-section-activate', {
-+      bubbles: true,
-+      composed: true,
-+      detail: {section: 'privacy', behavior: 'auto'},
-+    }));
- 
+-
 -    // Validate that dialog is open and menu is shown so it will animate.
 -    assertTrue(drawer.open);
 -    assertTrue(!!ui.shadowRoot!.querySelector('cr-drawer settings-menu'));
@@ -82,18 +62,52 @@ diff --git a/chrome/test/data/webui/settings/settings_ui_test.ts b/chrome/test/d
 -    // its contents remain visible as the drawer slides
 -    // out.
 -    assertTrue(!!ui.shadowRoot!.querySelector('cr-drawer settings-menu'));
-+    assertEquals(1, calls.length);
-+    assertEquals('privacy', calls[0]!.section);
-+    assertEquals('auto', calls[0]!.behavior);
-+    assertEquals('#privacy', window.location.hash);
-   });
- 
+-  });
+-
 -  test('app drawer closes when exiting narrow mode', async () => {
 -    // Mimic narrow mode and open the drawer
 -    toolbar.narrow = true;
 -    drawer.openDrawer();
 -    flush();
 -    await eventToPromise('cr-drawer-opened', drawer);
+-
+-    toolbar.narrow = false;
+-    flush();
+-    await eventToPromise('close', drawer);
+-    assertFalse(drawer.open);
++  });
++
++  test('uses compact table of contents with integrated search', function() {
++    assertTrue(!!ui.shadowRoot!.querySelector('#daoSettingsNavigation'));
++    assertEquals(ui.$.leftMenu, ui.shadowRoot!.querySelector('#leftMenu'));
++    assertEquals(
++        ui.$.searchField, ui.shadowRoot!.querySelector('#searchField'));
++    assertEquals(null, ui.shadowRoot!.querySelector('cr-toolbar'));
++    assertEquals(null, ui.shadowRoot!.querySelector('cr-drawer'));
++    assertEquals(null, ui.shadowRoot!.querySelector('#daoSettingsBrand'));
++    assertEquals(null, ui.shadowRoot!.querySelector('#daoSettingsRailFooter'));
++  });
++
++  test('menu activation scrolls overview and updates hash', function() {
++    const calls: Array<{section: string, behavior?: ScrollBehavior}> = [];
++    ui.$.main.scrollToOverviewSection =
++        (section: string, behavior?: ScrollBehavior) => {
++          calls.push({section, behavior});
++          return true;
++        };
++
++    ui.$.leftMenu.dispatchEvent(new CustomEvent('settings-section-activate', {
++      bubbles: true,
++      composed: true,
++      detail: {section: 'privacy', behavior: 'auto'},
++    }));
++
++    assertEquals(1, calls.length);
++    assertEquals('privacy', calls[0]!.section);
++    assertEquals('auto', calls[0]!.behavior);
++    assertEquals('#privacy', window.location.hash);
++  });
++
 +  test('overview scroll updates menu selection without changing hash',
 +       function() {
 +    window.history.replaceState(window.history.state, '', '#dao');
@@ -103,11 +117,7 @@ diff --git a/chrome/test/data/webui/settings/settings_ui_test.ts b/chrome/test/d
 +          composed: true,
 +          detail: {section: 'appearance'},
 +        }));
- 
--    toolbar.narrow = false;
--    flush();
--    await eventToPromise('close', drawer);
--    assertFalse(drawer.open);
++
 +    assertEquals('appearance', ui.$.leftMenu.$.menu.selected);
 +    assertEquals('#dao', window.location.hash);
    });
@@ -119,17 +129,75 @@ diff --git a/chrome/test/data/webui/settings/settings_ui_test.ts b/chrome/test/d
    let searchField: CrToolbarSearchFieldElement;
  
    setup(async function() {
-@@ -86,8 +79,7 @@ suite('SettingsUISearch', function() {
+@@ -86,9 +80,14 @@
      document.body.appendChild(ui);
      await CrSettingsPrefs.initialized;
      flush();
 -    toolbar = ui.$.toolbar;
 -    searchField = toolbar.getSearchField();
+-  });
 +    searchField = ui.$.searchField;
-   });
++  });
++
++  async function setValueAndWaitForSearch(value: string) {
++    const finished = eventToPromise('search-finished', ui.$.main);
++    searchField.setValue(value);
++    await finished;
++  }
  
    test('URL initiated search propagates to search box', function() {
-@@ -143,21 +135,44 @@ suite('SettingsUISearch', function() {
+     assertEquals('', searchField.getSearchInput().value);
+@@ -99,7 +98,7 @@
+     assertEquals(query, searchField.getSearchInput().value);
+   });
+ 
+-  test('search box initiated search propagates to URL', function() {
++  test('search box initiated search propagates to URL', async function() {
+     Router.getInstance().navigateTo(
+         routes.BASIC, /* dynamicParams */ undefined,
+         /* removeSearch */ true);
+@@ -107,34 +106,34 @@
+     assertFalse(Router.getInstance().getQueryParameters().has('search'));
+ 
+     let value = 'GOOG';
+-    searchField.setValue(value);
++    await setValueAndWaitForSearch(value);
+     assertEquals(
+         value, Router.getInstance().getQueryParameters().get('search'));
+ 
+     // Test that overly long queries are truncated.
+     value = value.repeat(300);
+-    searchField.setValue(value);
++    await setValueAndWaitForSearch(value);
+     assertEquals(
+         value.substring(0, MAX_QUERY_LENGTH),
+         Router.getInstance().getQueryParameters().get('search'));
+ 
+     // Test that search queries are properly URL encoded.
+     value = '+++';
+-    searchField.setValue(value);
++    await setValueAndWaitForSearch(value);
+     assertEquals(
+         value, Router.getInstance().getQueryParameters().get('search'));
+   });
+ 
+-  test('whitespace only search query is ignored', function() {
++  test('whitespace only search query is ignored', async function() {
+     searchField.setValue('    ');
+     let urlParams = Router.getInstance().getQueryParameters();
+     assertFalse(urlParams.has('search'));
+ 
+-    searchField.setValue('   foo');
++    await setValueAndWaitForSearch('   foo');
+     urlParams = Router.getInstance().getQueryParameters();
+     assertEquals('foo', urlParams.get('search'));
+ 
+-    searchField.setValue('   foo ');
++    await setValueAndWaitForSearch('   foo ');
+     urlParams = Router.getInstance().getQueryParameters();
+     assertEquals('foo ', urlParams.get('search'));
+ 
+@@ -143,21 +142,28 @@
      assertFalse(urlParams.has('search'));
    });
  
@@ -138,16 +206,8 @@ diff --git a/chrome/test/data/webui/settings/settings_ui_test.ts b/chrome/test/d
 -    toolbar.narrow = false;
 -    await toolbar.updateComplete;
 +  test('coalescesRapidSearchChanges', async function() {
-+    const dispatchSearch = (query: string) => {
-+      searchField.dispatchEvent(new CustomEvent('search-changed', {
-+        bubbles: true,
-+        composed: true,
-+        detail: query,
-+      }));
-+    };
-+
-+    dispatchSearch('d');
-+    dispatchSearch('dao');
++    searchField.fire('search-changed', 'd');
++    searchField.fire('search-changed', 'dao');
 +    assertFalse(Router.getInstance().getQueryParameters().has('search'));
 +    await new Promise(resolve => setTimeout(resolve, 100));
 +    assertFalse(Router.getInstance().getQueryParameters().has('search'));
@@ -157,25 +217,17 @@ diff --git a/chrome/test/data/webui/settings/settings_ui_test.ts b/chrome/test/d
 +  });
 +
 +  test('clearingSearchIsImmediate', async function() {
-+    searchField.dispatchEvent(new CustomEvent('search-changed', {
-+      bubbles: true,
-+      composed: true,
-+      detail: 'dao',
-+    }));
++    searchField.fire('search-changed', 'dao');
 +    await new Promise(resolve => setTimeout(resolve, 160));
 +    assertTrue(Router.getInstance().getQueryParameters().has('search'));
 +
-+    searchField.dispatchEvent(new CustomEvent('search-changed', {
-+      bubbles: true,
-+      composed: true,
-+      detail: '',
-+    }));
++    searchField.fire('search-changed', '');
 +    assertFalse(Router.getInstance().getQueryParameters().has('search'));
 +  });
 +
 +  test('persistent menu remains keyboard focusable', function() {
      ui.$.leftMenu.focusFirstItem();
-     assertEquals(ui.$.leftMenu, ui.shadowRoot!.activeElement);
+-    assertEquals(ui.$.leftMenu, ui.shadowRoot!.activeElement);
 -
 -    // Switch to narrow mode and test that focus moves to menu button.
 -    toolbar.narrow = true;
@@ -185,6 +237,106 @@ diff --git a/chrome/test/data/webui/settings/settings_ui_test.ts b/chrome/test/d
 -    // Switch back to non-narrow mode and test that focus moves to left menu.
 -    toolbar.narrow = false;
 -    await toolbar.updateComplete;
--    assertEquals(ui.$.leftMenu, ui.shadowRoot!.activeElement);
+     assertEquals(ui.$.leftMenu, ui.shadowRoot!.activeElement);
    });
  });
+@@ -174,7 +180,10 @@
+   }
+ 
+   test('Enabled', async () => {
+-    loadTimeData.overrideValues({webuiRefresh2026: WEBUI_REFRESH_ATTR});
++    loadTimeData.overrideValues({
++      webuiRefresh2026: WEBUI_REFRESH_ATTR,
++      settingsRefresh2026: '',
++    });
+     createSettingsUi();
+     await flushTasks();
+ 
+@@ -182,7 +191,7 @@
+   });
+ 
+   test('Disabled', async () => {
+-    loadTimeData.overrideValues({webuiRefresh2026: ''});
++    loadTimeData.overrideValues({webuiRefresh2026: '', settingsRefresh2026: ''});
+     createSettingsUi();
+     await flushTasks();
+ 
+@@ -191,59 +200,23 @@
+ });
+ 
+ suite('SettingsRefresh2026', () => {
+-  let ui: SettingsUiElement;
+-
+-  function createSettingsUi() {
+-    document.body.innerHTML = window.trustedTypes!.emptyHTML;
+-    ui = document.createElement('settings-ui');
+-    document.body.appendChild(ui);
+-    flush();
++  for (const enabled of [false, true]) {
++    test(enabled ? 'Enabled' : 'Disabled', () => {
++      loadTimeData.overrideValues({
++        settingsRefresh2026: enabled ? 'settings-refresh-2026' : '',
++        webuiRefresh2026: '',
++      });
++      document.documentElement.toggleAttribute('settings-refresh-2026', enabled);
++      document.body.innerHTML = window.trustedTypes!.emptyHTML;
++      const ui = document.createElement('settings-ui');
++      document.body.appendChild(ui);
++      flush();
++
++      assertEquals(
++          enabled, !!document.body.querySelector(COLORS_CSS_SELECTOR));
++      assertTrue(isVisible(ui.$.leftMenu));
++      assertTrue(isVisible(ui.$.searchField));
++      assertEquals(null, ui.shadowRoot!.querySelector('cr-drawer'));
++    });
+   }
+-
+-  test('NavMenuCollapseEnabled', async () => {
+-    loadTimeData.overrideValues({settingsRefresh2026: 'settings-refresh-2026'});
+-    createSettingsUi();
+-
+-    ui.$.toolbar.narrow = false;
+-    await microtasksFinished();
+-
+-    // In non-narrow mode, the left nav menu is neither hidden nor collapsed.
+-    assertFalse(ui.$.left.hasAttribute('hidden'));
+-    assertFalse(ui.$.left.hasAttribute('collapsed'));
+-    assertTrue(isVisible(ui.$.left));
+-    assertFalse(ui.$.leftMenu.collapsed);
+-    assertFalse(ui.$.leftMenu.hasAttribute('collapsed'));
+-    assertTrue(isVisible(ui.$.leftMenu));
+-    assertFalse(ui.$.toolbar.showMenu);
+-
+-    ui.$.toolbar.narrow = true;
+-    await microtasksFinished();
+-
+-    // The left nav menu should be collapsed but not hidden when
+-    // settings refresh is enabled.
+-    assertFalse(ui.$.left.hasAttribute('hidden'));
+-    assertTrue(ui.$.left.hasAttribute('collapsed'));
+-    assertTrue(isVisible(ui.$.left));
+-    assertTrue(ui.$.leftMenu.collapsed);
+-    assertTrue(ui.$.leftMenu.hasAttribute('collapsed'));
+-    assertTrue(isVisible(ui.$.leftMenu));
+-    assertFalse(ui.$.toolbar.showMenu);
+-  });
+-
+-  test('NavMenuCollapseDisabled', async () => {
+-    loadTimeData.overrideValues({settingsRefresh2026: ''});
+-    createSettingsUi();
+-
+-    // When not in settings refresh and in narrow mode, the left nav
+-    // menu should be hidden but not collapsed.
+-    ui.$.toolbar.narrow = true;
+-    await microtasksFinished();
+-    assertTrue(ui.$.left.hasAttribute('hidden'));
+-    assertFalse(ui.$.left.hasAttribute('collapsed'));
+-    assertFalse(isVisible(ui.$.left));
+-    assertFalse(ui.$.leftMenu.collapsed);
+-    assertFalse(ui.$.leftMenu.hasAttribute('collapsed'));
+-    assertFalse(isVisible(ui.$.leftMenu));
+-    assertTrue(ui.$.toolbar.showMenu);
+-  });
+-});
++});

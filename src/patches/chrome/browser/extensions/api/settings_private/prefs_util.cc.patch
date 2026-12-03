@@ -1,4 +1,5 @@
 diff --git a/chrome/browser/extensions/api/settings_private/prefs_util.cc b/chrome/browser/extensions/api/settings_private/prefs_util.cc
+index 618a67dabc0f..067d344cd67e 100644
 --- a/chrome/browser/extensions/api/settings_private/prefs_util.cc
 +++ b/chrome/browser/extensions/api/settings_private/prefs_util.cc
 @@ -19,6 +19,7 @@
@@ -9,7 +10,7 @@ diff --git a/chrome/browser/extensions/api/settings_private/prefs_util.cc b/chro
  #include "chrome/browser/extensions/api/settings_private/generated_prefs_factory.h"
  #include "chrome/browser/extensions/settings_api_helpers.h"
  #include "chrome/browser/glic/glic_pref_names.h"
-@@ -252,6 +253,24 @@
+@@ -269,6 +270,24 @@ const PrefsUtil::TypedPrefMap& PrefsUtil::GetAllowlistedKeys() {
          // BUILDFLAG(IS_CHROMEOS)
    (*s_allowlist)[payments::kCanMakePaymentEnabled] =
        settings_api::PrefType::kBoolean;
@@ -31,6 +32,6 @@ diff --git a/chrome/browser/extensions/api/settings_private/prefs_util.cc b/chro
 +      settings_api::PrefType::kBoolean;
 +  (*s_allowlist)[dao::prefs::kDaoStaleTabExpirationHours] =
 +      settings_api::PrefType::kNumber;
-   if (base::FeatureList::IsEnabled(
-           features::kGlicActorAutofillOneTimePassword)) {
-     (*s_allowlist)[autofill::prefs::kAutofillGmailOtpFillingEnabled] =
+   (*s_allowlist)[autofill::prefs::kAutofillGmailOtpFillingEnabled] =
+       settings_api::PrefType::kBoolean;
+   (*s_allowlist)[bookmarks::prefs::kShowBookmarkBar] =

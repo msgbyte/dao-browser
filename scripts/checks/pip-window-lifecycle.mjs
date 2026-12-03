@@ -26,7 +26,7 @@ await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 const url = `http://127.0.0.1:${server.address().port}/`;
 const child = spawn(binary, [
   `--user-data-dir=${profile}`, '--remote-debugging-port=0',
-  '--no-first-run', '--no-default-browser-check', '--enable-automation',
+  '--no-first-run', '--no-default-browser-check', '--use-mock-keychain', '--enable-automation',
   '--disable-background-networking', '--enable-logging=stderr',
   '--disable-features=DocumentPipStandaloneWindow', 'about:blank',
 ], {stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true});
@@ -126,7 +126,9 @@ try {
       return pages.find(page => page.id === targetId);
     }, 'opener page');
     const sendPage = await connect(page.webSocketDebuggerUrl);
-    await until(async () => await evaluate(sendPage, 'document.readyState') === 'complete', 'page loaded');
+    await until(() => evaluate(sendPage,
+        "document.title === 'Dao PiP lifecycle test' && document.readyState === 'complete'"),
+    'offline opener page loaded');
     const before = new Set((await targets()).map(target => target.targetId));
     assert.equal(await evaluate(sendPage, `(async () => {
       window.testPip = await documentPictureInPicture.requestWindow({width: 480, height: 320});

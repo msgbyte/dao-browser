@@ -11,3 +11,14 @@ diff --git a/chrome/test/data/webui/settings/BUILD.gn b/chrome/test/data/webui/s
      "dropdown_menu_test.ts",
      "extension_controlled_indicator_test.ts",
      "extension_controlled_message_test.ts",
+@@ -284,6 +287,10 @@
+     "chrome://settings/privacy_sandbox/*|" + rebase_path(
+             "$root_gen_dir/chrome/browser/resources/settings/tsc/privacy_sandbox/*",
+             target_gen_dir),
++    "//settings/settings.js|" +
++        rebase_path(
++            "$root_gen_dir/chrome/browser/resources/settings/tsc/settings.d.ts",
++            target_gen_dir),
+     "chrome://settings/settings.js|" +
+         rebase_path(
+             "$root_gen_dir/chrome/browser/resources/settings/tsc/settings.d.ts",

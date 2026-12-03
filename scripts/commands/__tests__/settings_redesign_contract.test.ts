@@ -254,7 +254,7 @@ describe("settings continuous overview contract", () => {
       .toContain("getSearchManager().search(query, this)");
     expect(menuPatch).not.toContain("dao-settings-menu-group");
     expect(menuTsPatch).toContain("settings-section-activate");
-    expect(mainTsPatch).toContain("overviewMode_");
+    expect(mainTsPatch).toContain("overviewMode: {");
     expect(mainTsPatch).toContain("switchViews(");
     expect(uiTsPatch).toContain(
       "const requestedSection = window.location.hash.substring(1)",

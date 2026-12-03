@@ -1,6 +1,8 @@
+diff --git a/chrome/chrome_paks.gni b/chrome/chrome_paks.gni
+index 12a5e53584f9..14e9874c3c3c 100644
 --- a/chrome/chrome_paks.gni
 +++ b/chrome/chrome_paks.gni
-@@ -214,6 +214,11 @@
+@@ -220,6 +220,11 @@ template("chrome_extra_paks") {
          "$root_gen_dir/chrome/browser/indigo/resources/indigo_browser_resources.pak",
          "$root_gen_dir/chrome/certificate_manager_resources.pak",
          "$root_gen_dir/chrome/contextual_cueing_internals_resources.pak",
@@ -12,9 +14,9 @@
          "$root_gen_dir/chrome/data_sharing_resources.pak",
          "$root_gen_dir/chrome/dev_ui_resources.pak",
          "$root_gen_dir/chrome/downloads_resources.pak",
-@@ -271,6 +276,11 @@
+@@ -273,6 +278,11 @@ template("chrome_extra_paks") {
+         "//chrome/browser/indigo/resources:browser_resources",
          "//chrome/browser/resources/contextual_cueing/internals:resources",
-         "//chrome/browser/resources/geic:resources",
          "//components/headless/command_handler",
 +        "//dao/browser/ui/webui/resources/agent:resources",
 +        "//dao/browser/ui/webui/resources/home:resources",

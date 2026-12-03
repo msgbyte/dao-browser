@@ -55,6 +55,7 @@
 #include "ui/gfx/animation/tween.h"
 #include "ui/gfx/canvas.h"
 #include "ui/gfx/geometry/rect_f.h"
+#include "ui/views/controls/webview/webview.h"
 
 namespace dao {
 
@@ -1496,7 +1497,7 @@ void DaoSplitView::ReattachWebContentsToPrimary(
   auto* bv = BrowserView::GetBrowserViewForBrowser(browser_);
   if (!bv)
     return;
-  auto* cwv = bv->contents_web_view();
+  auto* cwv = bv->GetActiveContentsWebView();
   if (!cwv || cwv->web_contents() == web_contents)
     return;
   cwv->SetWebContents(web_contents);
@@ -1681,7 +1682,7 @@ void DaoSplitView::DetachPrimaryContentsHost(
     content::WebContents* first_contents,
     content::WebContents* second_contents) {
   if (auto* browser_view = BrowserView::GetBrowserViewForBrowser(browser_)) {
-    if (auto* contents_web_view = browser_view->contents_web_view()) {
+    if (auto* contents_web_view = browser_view->GetActiveContentsWebView()) {
       content::WebContents* hosted_contents = contents_web_view->web_contents();
       if (hosted_contents == first_contents || hosted_contents == second_contents) {
         contents_web_view->SetWebContents(nullptr);
@@ -1700,7 +1701,7 @@ void DaoSplitView::DetachPrimaryContentsHostForActiveGroup() {
     return;
   }
 
-  auto* contents_web_view = browser_view->contents_web_view();
+  auto* contents_web_view = browser_view->GetActiveContentsWebView();
   if (!contents_web_view) {
     return;
   }
@@ -1779,7 +1780,7 @@ void DaoSplitView::RebuildViews() {
     // Re-attach to primary CWV immediately for seamless visual transition.
     if (active_wc) {
       if (auto* bv = BrowserView::GetBrowserViewForBrowser(browser_)) {
-        if (auto* cwv = bv->contents_web_view()) {
+        if (auto* cwv = bv->GetActiveContentsWebView()) {
           cwv->SetWebContents(active_wc);
         }
       }

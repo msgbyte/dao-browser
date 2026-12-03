@@ -1,7 +1,8 @@
 diff --git a/chrome/browser/resources/settings/BUILD.gn b/chrome/browser/resources/settings/BUILD.gn
+index 1795e894fc56..93110482551b 100644
 --- a/chrome/browser/resources/settings/BUILD.gn
 +++ b/chrome/browser/resources/settings/BUILD.gn
-@@ -97,6 +97,10 @@
+@@ -72,6 +72,10 @@ build_webui("build") {
      "controls/settings_checkbox.ts",
      "controls/settings_radio_group.ts",
      "controls/settings_toggle_button.ts",
@@ -9,10 +10,10 @@ diff --git a/chrome/browser/resources/settings/BUILD.gn b/chrome/browser/resourc
 +    "dao_page/dao_agent_page_index.ts",
 +    "dao_page/dao_page.ts",
 +    "dao_page/dao_local_agent_page.ts",
-     "glic_page/glic_page.ts",
-     "glic_page/glic_login_permissions_page.ts",
-     "glic_page/glic_subpage.ts",
-@@ -294,6 +298,7 @@
+     "privacy_page/cookies_page.ts",
+     "privacy_page/personalization_options.ts",
+     "privacy_page/privacy_page.ts",
+@@ -274,6 +278,7 @@ build_webui("build") {
      "controls/settings_dropdown_menu.ts",
      "controls/settings_slider.html.ts",
      "controls/settings_slider.ts",

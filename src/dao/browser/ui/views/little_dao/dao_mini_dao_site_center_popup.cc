@@ -22,6 +22,7 @@
 #include "chrome/browser/ui/views/page_info/page_info_bubble_view.h"
 #include "components/favicon/content/content_favicon_driver.h"
 #include "components/qr_code_generator/qr_code_generator.h"
+#include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_entry.h"
 #include "content/public/browser/web_contents.h"
 #include "dao/browser/strings/grit/dao_strings.h"

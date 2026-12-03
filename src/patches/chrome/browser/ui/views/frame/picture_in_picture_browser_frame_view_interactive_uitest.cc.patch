@@ -1,8 +1,9 @@
 diff --git a/chrome/browser/ui/views/frame/picture_in_picture_browser_frame_view_interactive_uitest.cc b/chrome/browser/ui/views/frame/picture_in_picture_browser_frame_view_interactive_uitest.cc
+index f1943ce1005d..ebe0405eb9f5 100644
 --- a/chrome/browser/ui/views/frame/picture_in_picture_browser_frame_view_interactive_uitest.cc
 +++ b/chrome/browser/ui/views/frame/picture_in_picture_browser_frame_view_interactive_uitest.cc
-@@ -614,6 +614,135 @@
-             pip_frame_view()->GetWindowTitleForTesting()->GetEnabledColor());
+@@ -738,6 +738,135 @@ IN_PROC_BROWSER_TEST_P(PictureInPictureTitleActivationTest,
+   EXPECT_EQ(inactive_color, GetWindowTitle()->GetEnabledColor());
  }
  
 +IN_PROC_BROWSER_TEST_F(PictureInPictureBrowserFrameViewTest,

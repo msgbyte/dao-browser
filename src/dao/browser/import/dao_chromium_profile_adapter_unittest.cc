@@ -132,6 +132,36 @@ TEST(DaoChromiumProfileAdapterTest, ReadsSavedSessionWithoutRotatingItAway) {
   EXPECT_EQ(1u, adapter.CountCandidates(DataCategory::kTabs));
 }
 
+TEST(DaoChromiumProfileAdapterTest, DistinguishesMissingAndTruncatedSessions) {
+  base::test::TaskEnvironment task_environment;
+  base::ScopedTempDir profile_dir;
+  ASSERT_TRUE(profile_dir.CreateUniqueTempDir());
+  ASSERT_TRUE(
+      base::CreateDirectory(profile_dir.GetPath().AppendASCII("Sessions")));
+  DaoChromiumProfileAdapter adapter(profile_dir.GetPath());
+  const auto empty = adapter.ReadTabCommands();
+  EXPECT_TRUE(empty.success);
+  EXPECT_TRUE(empty.records.empty());
+
+  base::FilePath session_file;
+  {
+    auto backend = base::MakeRefCounted<sessions::CommandStorageBackend>(
+        base::SingleThreadTaskRunner::GetCurrentDefault(), profile_dir.GetPath(),
+        sessions::CommandStorageManager::SessionType::kSessionRestore, nullptr);
+    std::vector<std::unique_ptr<sessions::SessionCommand>> commands;
+    commands.push_back(sessions::CreateSetWindowTypeCommand(
+        SessionID::NewUnique(), sessions::SessionWindow::TYPE_NORMAL));
+    backend->AppendCommands(std::move(commands), true, base::DoNothing());
+    session_file = backend->current_path_for_testing();
+  }
+  // Append a command size without its payload after the readable command.
+  ASSERT_TRUE(base::AppendToFile(session_file, "xx"));
+  const auto truncated = adapter.ReadTabCommands();
+  EXPECT_FALSE(truncated.success);
+  EXPECT_EQ("session_read_failed", truncated.error_code);
+  EXPECT_TRUE(truncated.records.empty());
+}
+
 TEST(DaoChromiumProfileAdapterTest, ReadsExtensionEnabledState) {
   base::ScopedTempDir profile_dir;
   ASSERT_TRUE(profile_dir.CreateUniqueTempDir());

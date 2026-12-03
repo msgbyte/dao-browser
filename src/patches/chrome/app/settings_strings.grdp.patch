@@ -1,6 +1,8 @@
+diff --git a/chrome/app/settings_strings.grdp b/chrome/app/settings_strings.grdp
+index 8c079eb0a703..e93380ceface 100644
 --- a/chrome/app/settings_strings.grdp
 +++ b/chrome/app/settings_strings.grdp
-@@ -626,7 +626,7 @@
+@@ -657,7 +657,7 @@
      <message name="IDS_SETTINGS_ADD_CREDIT_CARD_TITLE" desc="The title for the dialog that's shown when entering the information for a new card. This can be either credit, debit, or prepaid card.">
        Add card
      </message>
@@ -9,7 +11,7 @@
        Your payment methods in Google Pay
      </message>
      <message name="IDS_SETTINGS_REMOTE_PAYMENT_METHODS_WALLET_LINK_LABEL" desc="The title and ARIA (accessibility) label for a link in chrome://settings/payments that opens the payment methods settings on https://wallet.google.com. Note that the ARIA role and the link icon already convey that this is a link that will be opened when you click on it. Therefore, the message does not contain a verb.">
-@@ -2281,16 +2281,16 @@
+@@ -2315,16 +2315,16 @@
      <message name="IDS_SETTINGS_SEARCH_ENGINES_ADDITIONAL_INACTIVE_SITES" desc="Label for button that expands the Inactive Sites list of search engines to show all entries">
        Additional inactive sites
      </message>
@@ -30,7 +32,7 @@
        Click to open Edit dialog for <ph name="SEARCH_ENGINE_NAME">$1<ex>Google</ex></ph>
      </message>
  
-@@ -3081,10 +3081,10 @@
+@@ -3118,10 +3118,10 @@
      <message name="IDS_SETTINGS_THIRD_PARTY_COOKIES_SUB_HEADER" desc="The subheading of a section on the settings subpage where users can manage cookies. ‘Third-party cookies’ refers to data files created by domains other than the website the user is currently visiting. The tone should be informative.">
        Third-party cookies
      </message>
@@ -42,8 +44,8 @@
 +    <message name="IDS_SETTINGS_THIRD_PARTY_COOKIES_PAGE_BLOCK_RADIO_LABEL" desc="3 of 3 options the user has to configure cookies. See the cookies page for context: dao://settings/cookies">
        Block third-party cookies
      </message>
-     <message name="IDS_SETTINGS_COOKIES_RELATED_WEBSITE_SETS_TOGGLE_LABEL" desc="Label for the toggle that allows the user to control related website sets enabled sharing between related sites">
-@@ -3339,7 +3339,7 @@
+     <message name="IDS_SETTINGS_COOKIES_ALL_SITES_LINK" desc="Label for the link row which takes the user to the page listing all sites with storage and permissions">
+@@ -3370,7 +3370,7 @@
      <message name="IDS_SETTINGS_SITE_SETTINGS_SITE_DELETE_STORAGE_OFFLINE_DATA" desc="Text for the dialog that warns about loss of offline data when deleting all storage data.">
        Any offline data will be deleted
      </message>
@@ -52,7 +54,7 @@
        Data that affects ad personalization is deleted
      </message>
      <message name="IDS_SETTINGS_SITE_SETTINGS_SITE_GROUP_DELETE_OFFLINE_DATA" desc="Text for the dialog that warns about loss of offline data when deleting all storage data.">
-@@ -3458,10 +3458,10 @@
+@@ -3489,10 +3489,10 @@
      <message name="IDS_SETTINGS_SITE_DATA_PAGE_DESCRIPTION" desc="A paragraph that appear beneath the page title: 'On-device site data'. It defines what on-device site data is. What is 'On-device site data'? When you interact with a site, that site can remember things about what you do. For example, you might place a pair of shoes in a shopping cart, close down your browser, and find those same shoes in your shopping cart when you visit the same site a week later. Sometimes that info is saved in the Cloud. Sometimes that info is saved on the user's device. There are several ways a site can save info to the user's device—for example, with cookies (text files saved to your device), small JavaScript databases, and even Chrome's new ad settings that are part of the Privacy Sandbox project (see details below). This page introduces the concept of on-device site data, allows the user to see which sites are using it, and allows the user to delete all saved data or just data from specific sites. **** CONTEXT PRIVACY SANDBOX **** Chrome's Privacy Sandbox initiative 1) deprecates third-party cookies in Chrome, 2) supports free and open content on the web (by finding better ways to support ads online), 3) while providing stronger privacy protections for users. You can see a high-level description of this public project at www.privacysanbox.com.">
        A site you visit can save info about what you're doing so that it works as expected — for example, to keep you signed in to a site or to save items in your shopping cart. Often sites save this info temporarily on your device.
      </message>
@@ -65,7 +67,7 @@
        Sites automatically follow this setting when you visit them
      </message>
      <message name="IDS_SETTINGS_SITE_DATA_PAGE_ALLOW_RADIO_LABEL" desc="1 of 3 choices the user has regarding the 'default behavior' of the 'On-device site data' setting. This offers sites the most flexibility.">
-@@ -3479,10 +3479,10 @@
+@@ -3510,10 +3510,10 @@
      <message name="IDS_SETTINGS_SITE_DATA_PAGE_BLOCK_RADIO_SUB_LABEL" desc="A description of the benefit/cost of choosing 'Sites can save content on your device. * 'don't want to leave information on your device': We think that most users should allow all on-device site data because sites might break if they don't. But there are cases for which this info could prove harmful. Imagine a case of domestic abuse and a tech-savvy partner who can go into Chrome settings and find saved information about the activity of their partner. Or a journalist working in a sensitive environment. We want to convey the value of this option without alarming users.">
        Sites may not work as you would expect. Choose this option if you don't want to leave information on your device about sites you visit.
      </message>
@@ -78,11 +80,10 @@
        Sites listed below follow a custom setting instead of the default
      </message>
      <message name="IDS_SETTINGS_SITE_DATA_PAGE_ALLOW_EXCEPTIONS_SUB_HEADING" desc="1 of 3. A label within 'Customized behaviors' that allows for exceptions to the 'On-device site data' setting. This label and the list of sites that can appear beneath it is only relevant if the user has chosen to not allow 'on-device site data' as the default value above.">
-@@ -3594,6 +3594,645 @@
-     <!-- Sync / People Page -->
+@@ -3626,6 +3626,645 @@
      <message name="IDS_SETTINGS_PEOPLE" desc="Name of the settings page which manages the user's relationship to Google.">
        You and Google
-+    </message>
+     </message>
 +    <message name="IDS_SETTINGS_DAO_PAGE_TITLE" desc="Name of the settings page for Dao-specific browser settings.">
 +      You and Dao
 +    </message>
@@ -721,10 +722,11 @@
 +    </message>
 +    <message name="IDS_SETTINGS_ENHANCED_PIP_PREVIEW_OFF_DESCRIPTION" desc="Description of the disabled state in the enhanced Picture-in-Picture preview, where supported sites use original browser Picture-in-Picture.">
 +      Supported sites use the original browser Picture-in-Picture window with only the video surface.
-     </message>
++    </message>
      <message name="IDS_SETTINGS_CHANGE_PICTURE_PROFILE_PHOTO" desc="The text on the Google profile photo of the user.">
        Google Profile photo
-@@ -4238,40 +4877,40 @@
+     </message>
+@@ -4269,40 +4908,40 @@
      <message name="IDS_SETTINGS_SAFETY_HUB_PASSWORD_CHECK_SUBHEADER_NO_PASSWORDS_POLICY" desc="Subtitle of the passwords card in SafetyHub when there are no saved passwords and saving of passwords is disabled through enterprise policy. This text is shown below the header 'No saved passwords'. It explains that the SafetyHub features for passwords are not available since the user's organization has a policy in place that prevents the user from saving passwords in Chrome.">
        Your organization turned off saving passwords
      </message>
@@ -777,7 +779,7 @@
        Go to notification settings
      </message>
      <message name="IDS_SETTINGS_SAFETY_HUB_USER_EDU_INCOGNITO_SUBHEADER" desc="The subheader of the second item in the 'User Education Module' in the Safety Hub page. This item explains Incognito mode.">
-@@ -4281,21 +4920,21 @@
+@@ -4312,21 +4951,21 @@
        Safe Browsing
      </message>
      <if expr="not is_chromeos">
@@ -803,7 +805,7 @@
        {NUM_SITES, plural,
         =1 {You can stop this site from sending future notifications.}
         other {You can stop these sites from sending future notifications.}}
-@@ -4323,31 +4962,31 @@
+@@ -4354,31 +4993,31 @@
      <message name="IDS_SETTINGS_SAFETY_HUB_SAFE_BROWSING_MENU_NOTIFICATION" desc="When Safe Browsing is disabled, the proactive Safety Hub feature encourages users to turn on the feature. This label is for the notification in Chrome's three-dot menu.">
        Safe Browsing is off
      </message>

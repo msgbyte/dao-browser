@@ -1,7 +1,8 @@
 diff --git a/components/viz/service/frame_sinks/frame_sink_manager_impl.cc b/components/viz/service/frame_sinks/frame_sink_manager_impl.cc
+index 2be3e5291b50..6389cf92e836 100644
 --- a/components/viz/service/frame_sinks/frame_sink_manager_impl.cc
 +++ b/components/viz/service/frame_sinks/frame_sink_manager_impl.cc
-@@ -231,6 +231,9 @@
+@@ -234,6 +234,9 @@ void FrameSinkManagerImpl::InvalidateFrameSinkId(
    root_sink_map_.erase(frame_sink_id);
  
    frame_sink_data_.erase(frame_sink_id);
@@ -10,8 +11,8 @@ diff --git a/components/viz/service/frame_sinks/frame_sink_manager_impl.cc b/com
 +  }
  }
  
- void FrameSinkManagerImpl::SetFrameSinkDebugLabel(
-@@ -1131,13 +1134,15 @@
+ void FrameSinkManagerImpl::RequestNonEmptyFrameNotification(
+@@ -1242,13 +1245,15 @@ void FrameSinkManagerImpl::UpdateThrottlingRecursively(
                      if (auto* support = GetFrameSinkForId(child_id)) {
                        support->SetThrottleInterval(default_throttle);
                        support->SetAllowThrottling(true);
@@ -21,15 +22,14 @@ diff --git a/components/viz/service/frame_sinks/frame_sink_manager_impl.cc b/com
  
    bool check_throttles = ThrottleIntervalHasEffect();
    bool check_captures = !captured_frame_sink_ids_.empty();
--
--  if (!check_throttles && !check_captures) {
 +  bool check_exemptions = !throttling_exempt_frame_sink_ids_.empty();
-+
+ 
+-  if (!check_throttles && !check_captures) {
 +  if (!check_throttles && !check_captures && !check_exemptions) {
      return;
    }
  
-@@ -1172,8 +1177,8 @@
+@@ -1283,8 +1288,8 @@ void FrameSinkManagerImpl::UpdateThrottlingRecursively(
      collect_roots(child, /*is_ancestor=*/false);
    });
  
@@ -40,7 +40,7 @@ diff --git a/components/viz/service/frame_sinks/frame_sink_manager_impl.cc b/com
  }
  
  void FrameSinkManagerImpl::Throttle(const std::vector<FrameSinkId>& ids,
-@@ -1194,9 +1199,24 @@
+@@ -1305,9 +1310,24 @@ void FrameSinkManagerImpl::StopThrottlingAllFrameSinks() {
    UpdateThrottling();
  }
  
@@ -66,7 +66,7 @@ diff --git a/components/viz/service/frame_sinks/frame_sink_manager_impl.cc b/com
    // Apply throttling
    if (ThrottleIntervalHasEffect()) {
      for (const auto& id : throttled_roots) {
-@@ -1216,6 +1236,16 @@
+@@ -1327,6 +1347,16 @@ void FrameSinkManagerImpl::ApplyThrottlingRules(
        }
      });
    }
@@ -83,16 +83,14 @@ diff --git a/components/viz/service/frame_sinks/frame_sink_manager_impl.cc b/com
  }
  
  void FrameSinkManagerImpl::UpdateThrottling() {
-@@ -1227,9 +1257,11 @@
+@@ -1338,9 +1368,11 @@ void FrameSinkManagerImpl::UpdateThrottling() {
    for (auto& [id, support] : support_map_) {
      support->SetThrottleInterval(gloabl_throttle);
      support->SetAllowThrottling(true);
--  }
--
--  ApplyThrottlingRules(frame_sink_ids_to_throttle_, captured_frame_sink_ids_);
 +    support->SetUndrawnFrameThrottlingExempt(false);
-+  }
-+
+   }
+ 
+-  ApplyThrottlingRules(frame_sink_ids_to_throttle_, captured_frame_sink_ids_);
 +  ApplyThrottlingRules(frame_sink_ids_to_throttle_, captured_frame_sink_ids_,
 +                       throttling_exempt_frame_sink_ids_);
  }

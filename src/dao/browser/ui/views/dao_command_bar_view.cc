@@ -48,6 +48,7 @@
 #include "components/omnibox/browser/autocomplete_enums.h"
 #include "components/omnibox/browser/autocomplete_input.h"
 #include "components/omnibox/browser/autocomplete_match.h"
+#include "components/omnibox/browser/autocomplete_match_type.h"
 #include "components/omnibox/browser/autocomplete_provider.h"
 #include "components/omnibox/browser/autocomplete_result.h"
 #include "components/omnibox/browser/shortcuts_backend.h"
@@ -94,11 +95,14 @@
 #include "ui/views/border.h"
 #include "ui/views/controls/scroll_view.h"
 #include "ui/views/controls/textfield/textfield.h"
+#include "ui/views/controls/webview/webview.h"
 #include "ui/views/layout/box_layout.h"
 #include "url/origin.h"
 #include "url/third_party/mozilla/url_parse.h"
 
 namespace dao {
+
+using omnibox::AutocompleteMatchType;
 
 namespace {
 
@@ -350,7 +354,7 @@ class FrostedGlassBackground : public views::Background {
   explicit FrostedGlassBackground(SkColor paint_color)
       : paint_color_(paint_color) {
     // Report opaque white so the DCHECK in Label::PaintText passes.
-    SetColor(SK_ColorWHITE);
+    set_color(SK_ColorWHITE);
   }
 
   void Paint(gfx::Canvas* canvas, views::View* view) const override {
@@ -560,12 +564,13 @@ int DaoCommandBarView::GetAutocompleteProviderTypesForCurrentMode() const {
     return AutocompleteClassifier::DefaultOmniboxProviders();
   }
 
-  return AutocompleteProvider::TYPE_HISTORY_QUICK |
-         AutocompleteProvider::TYPE_HISTORY_URL |
-         AutocompleteProvider::TYPE_BOOKMARK |
-         AutocompleteProvider::TYPE_SEARCH |
-         AutocompleteProvider::TYPE_SHORTCUTS |
-         AutocompleteProvider::TYPE_OPEN_TAB;
+  return static_cast<int>(
+      AutocompleteProvider::Type::kHistoryQuick |
+      AutocompleteProvider::Type::kHistoryUrl |
+      AutocompleteProvider::Type::kBookmark |
+      AutocompleteProvider::Type::kSearch |
+      AutocompleteProvider::Type::kShortcuts |
+      AutocompleteProvider::Type::kOpenTab);
 }
 
 void DaoCommandBarView::InitAutocompleteController() {
@@ -787,8 +792,8 @@ void DaoCommandBarView::Hide() {
   // Return focus to web contents
   BrowserView* browser_view =
       BrowserView::GetBrowserViewForBrowser(browser_);
-  if (browser_view && browser_view->contents_web_view()) {
-    browser_view->contents_web_view()->RequestFocus();
+  if (browser_view && browser_view->GetActiveContentsWebView()) {
+    browser_view->GetActiveContentsWebView()->RequestFocus();
   }
 }
 
@@ -1288,7 +1293,7 @@ void DaoCommandBarView::CollectArcTabMatches(const std::u16string& prefix) {
              .second) {
       continue;
     }
-    AutocompleteMatch match(nullptr, 0, false, AutocompleteMatchType::OPEN_TAB);
+    AutocompleteMatch match(nullptr, 0, false, AutocompleteMatchType::kOpenTab);
     match.destination_url = url;
     match.fill_into_edit = base::UTF8ToUTF16(url.spec());
     match.contents = url_formatter::FormatUrl(url);
@@ -1448,11 +1453,11 @@ void DaoCommandBarView::UpdateSuggestions(const AutocompleteInput& input) {
       }
       AutocompleteMatch match = candidate;
       // Saved tab-switch suggestions are history, not live tab identities.
-      if (match.type == AutocompleteMatchType::OPEN_TAB && match.provider &&
-          match.provider->type() == AutocompleteProvider::TYPE_SHORTCUTS) {
-        match.type = AutocompleteMatchType::HISTORY_URL;
+      if (match.type == AutocompleteMatchType::kOpenTab && match.provider &&
+          match.provider->type() == AutocompleteProvider::Type::kShortcuts) {
+        match.type = AutocompleteMatchType::kHistoryUrl;
       }
-      if (match.type == AutocompleteMatchType::OPEN_TAB) {
+      if (match.type == AutocompleteMatchType::kOpenTab) {
         auto [target, inserted] = open_tab_targets_.try_emplace(
             std::make_pair(match.destination_url, match.description),
             tabs::TabHandle::Null());
@@ -1519,12 +1524,12 @@ void DaoCommandBarView::UpdateSuggestions(const AutocompleteInput& input) {
           }
           const auto& match = visible_matches_[row.index];
           switch (match.type) {
-            case AutocompleteMatchType::OPEN_TAB:
-            case AutocompleteMatchType::HISTORY_URL:
-            case AutocompleteMatchType::HISTORY_TITLE:
-            case AutocompleteMatchType::HISTORY_BODY:
-            case AutocompleteMatchType::HISTORY_KEYWORD:
-            case AutocompleteMatchType::BOOKMARK_TITLE:
+            case AutocompleteMatchType::kOpenTab:
+            case AutocompleteMatchType::kHistoryUrl:
+            case AutocompleteMatchType::kHistoryTitle:
+            case AutocompleteMatchType::kHistoryBody:
+            case AutocompleteMatchType::kHistoryKeyword:
+            case AutocompleteMatchType::kBookmarkTitle:
               return match.destination_url.SchemeIsHTTPOrHTTPS() &&
                      MatchesArcPrefix(match.destination_url, match.description,
                                       prefix);
@@ -1653,7 +1658,7 @@ void DaoCommandBarView::UpdateSuggestions(const AutocompleteInput& input) {
       const bool show_intent =
           arc_style || data_url || enhanced_suggestions_enabled ||
           experimental_ranking_enabled ||
-          match.type == AutocompleteMatchType::URL_WHAT_YOU_TYPED ||
+          match.type == AutocompleteMatchType::kUrlWhatYouTyped ||
           match.has_tab_match.value_or(false);
       suggestion_views_[i]->SetMatch(
           match, is_bookmark,
@@ -1690,7 +1695,7 @@ void DaoCommandBarView::UpdateSuggestions(const AutocompleteInput& input) {
         }
         const AutocompleteMatch& match = visible_matches_[row.index];
         const auto action_kind = [](const AutocompleteMatch& candidate) {
-          if (candidate.type == AutocompleteMatchType::OPEN_TAB) {
+          if (candidate.type == AutocompleteMatchType::kOpenTab) {
             return 0;
           }
           if (candidate.has_tab_match.value_or(false)) {
@@ -1700,7 +1705,7 @@ void DaoCommandBarView::UpdateSuggestions(const AutocompleteInput& input) {
         };
         if (!previously_selected_match ||
             action_kind(match) != action_kind(*previously_selected_match) ||
-            (match.type == AutocompleteMatchType::OPEN_TAB &&
+            (match.type == AutocompleteMatchType::kOpenTab &&
              match.description != previously_selected_match->description)) {
           continue;
         }
@@ -1762,7 +1767,7 @@ void DaoCommandBarView::AddTypedInputSuggestion(const GURL& typed_url,
                                                 const url::Parsed& parts,
                                                 bool experimental) {
   AutocompleteMatch typed_match(nullptr, 0, false,
-                                AutocompleteMatchType::URL_WHAT_YOU_TYPED);
+                                AutocompleteMatchType::kUrlWhatYouTyped);
   GURL upgraded_url;
   if (typed_url.is_valid()) {
     typed_match.destination_url = typed_url;
@@ -1805,7 +1810,7 @@ void DaoCommandBarView::AddTypedInputSuggestion(const GURL& typed_url,
         !InlineCompletionForMatch(first, user_input_text_).empty();
   }
   const auto is_tab = [](const AutocompleteMatch& match) {
-    return match.type == AutocompleteMatchType::OPEN_TAB ||
+    return match.type == AutocompleteMatchType::kOpenTab ||
            match.has_tab_match.value_or(false);
   };
   std::erase_if(displayed_rows_, [&](const SuggestionRow& row) {
@@ -1815,7 +1820,7 @@ void DaoCommandBarView::AddTypedInputSuggestion(const GURL& typed_url,
     const auto& match = visible_matches_[row.index];
     // Keyword searches can share edit text while targeting a different search.
     if (is_tab(match) || match.from_keyword ||
-        match.type == AutocompleteMatchType::SEARCH_OTHER_ENGINE) {
+        match.type == AutocompleteMatchType::kSearchOtherEngine) {
       return false;
     }
     const bool duplicate = typed_url.is_valid()
@@ -1900,7 +1905,7 @@ AutocompleteMatch DaoCommandBarView::CreateExactSearchMatch(
     const std::u16string& search_terms) const {
   const std::u16string normalized_terms = NormalizeSearchTerms(search_terms);
   AutocompleteMatch match(nullptr, 0, false,
-                          AutocompleteMatchType::SEARCH_WHAT_YOU_TYPED);
+                          AutocompleteMatchType::kSearchWhatYouTyped);
   match.fill_into_edit = normalized_terms;
   match.contents = normalized_terms;
   match.contents_class = {{0, AutocompleteMatch::ACMatchClassification::NONE}};
@@ -1919,7 +1924,7 @@ bool DaoCommandBarView::IsExactSearchMatch(
     const std::u16string& search_terms) const {
   return AutocompleteMatch::IsSearchType(match.type) &&
          !match.from_keyword &&
-         match.type != AutocompleteMatchType::SEARCH_OTHER_ENGINE &&
+         match.type != AutocompleteMatchType::kSearchOtherEngine &&
          !match.has_tab_match.value_or(false) &&
          match.destination_url.is_valid() &&
          NormalizeSearchTerms(match.fill_into_edit) ==
@@ -2450,7 +2455,7 @@ void DaoCommandBarView::ApplySelectedSuggestion() {
   if (user_input_text_.empty()) {
     const auto* match = GetSelectedVisibleAutocompleteMatch();
     if (ArcStyleEnabled() && match &&
-        match->type == AutocompleteMatchType::OPEN_TAB) {
+        match->type == AutocompleteMatchType::kOpenTab) {
       SwitchToOpenTab(*match);
       return;
     }
@@ -2633,7 +2638,7 @@ void DaoCommandBarView::Navigate(const AutocompleteMatch* match) {
        !match->destination_url.is_valid())) {
     return;
   }
-  if (match && match->type == AutocompleteMatchType::OPEN_TAB &&
+  if (match && match->type == AutocompleteMatchType::kOpenTab &&
       privacy == InputPrivacy::kNormal) {
     SwitchToOpenTab(*match);
     return;
@@ -2659,7 +2664,7 @@ void DaoCommandBarView::Navigate(const AutocompleteMatch* match) {
                             transition | ui::PAGE_TRANSITION_FROM_ADDRESS_BAR));
   params.url_typed_with_http_scheme =
       input.typed_url_had_http_scheme() && url == typed_url &&
-      (!use_match || match->type == AutocompleteMatchType::URL_WHAT_YOU_TYPED);
+      (!use_match || match->type == AutocompleteMatchType::kUrlWhatYouTyped);
   const bool switch_tab = use_match && match->has_tab_match.value_or(false);
   if (switch_tab) {
     params.disposition = WindowOpenDisposition::SWITCH_TO_TAB;
@@ -2674,8 +2679,8 @@ void DaoCommandBarView::Navigate(const AutocompleteMatch* match) {
   ::Navigate(&params);
   if (!switch_tab) {
     auto* view = BrowserView::GetBrowserViewForBrowser(browser_);
-    if (view && view->contents_web_view()) {
-      view->contents_web_view()->RequestFocus();
+    if (view && view->GetActiveContentsWebView()) {
+      view->GetActiveContentsWebView()->RequestFocus();
     }
   }
 }
@@ -2697,8 +2702,8 @@ void DaoCommandBarView::CancelNewTab() {
   // Return focus to web contents
   BrowserView* browser_view =
       BrowserView::GetBrowserViewForBrowser(browser_);
-  if (browser_view && browser_view->contents_web_view()) {
-    browser_view->contents_web_view()->RequestFocus();
+  if (browser_view && browser_view->GetActiveContentsWebView()) {
+    browser_view->GetActiveContentsWebView()->RequestFocus();
   }
 }
 

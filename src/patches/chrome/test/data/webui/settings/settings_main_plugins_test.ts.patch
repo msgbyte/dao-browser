@@ -1,0 +1,144 @@
+diff --git a/chrome/test/data/webui/settings/settings_main_plugins_test.ts b/chrome/test/data/webui/settings/settings_main_plugins_test.ts
+--- a/chrome/test/data/webui/settings/settings_main_plugins_test.ts
++++ b/chrome/test/data/webui/settings/settings_main_plugins_test.ts
+@@ -2,13 +2,14 @@
+ // Use of this source code is governed by a BSD-style license that can be
+ // found in the LICENSE file.
+ 
+-import 'chrome://settings/settings.js';
++import '//settings/settings.js';
+ 
+ import {flush} from 'chrome://resources/polymer/v3_0/polymer/polymer_bundled.min.js';
+-import type {Route, SettingsMainElement, SettingsPrefsElement} from 'chrome://settings/settings.js';
+-import {CrSettingsPrefs, loadTimeData, pageVisibility, resetPageVisibilityForTesting, resetRouterForTesting, Router, routes, setSearchManagerForTesting} from 'chrome://settings/settings.js';
++import type {Route, SettingsMainElement, SettingsPrefsElement} from '//settings/settings.js';
++import {CrSettingsPrefs, loadTimeData, pageVisibility, resetPageVisibilityForTesting, resetRouterForTesting, Router, routes, setSearchManagerForTesting} from '//settings/settings.js';
+ import {assertEquals, assertFalse, assertTrue} from 'chrome://webui-test/chai_assert.js';
+ import {flushTasks} from 'chrome://webui-test/polymer_test_util.js';
++import {eventToPromise} from 'chrome://webui-test/test_util.js';
+ 
+ import {TestSearchManager} from './test_search_manager.js';
+ 
+@@ -18,6 +19,7 @@
+   let settingsPrefs: SettingsPrefsElement;
+ 
+   suiteSetup(function() {
++    document.body.replaceChildren();
+     settingsPrefs = document.createElement('settings-prefs');
+     return CrSettingsPrefs.initialized;
+   });
+@@ -51,15 +53,6 @@
+   });
+ 
+   test('UpdatesActiveViewWhenRouteChanges', async function() {
+-    function assertActive(pluginTag: string, path: string) {
+-      assertTrue(
+-          !!settingsMain.shadowRoot!.querySelector(
+-              `.active[slot=view] > ${pluginTag}`),
+-          `Element '${pluginTag}' was not active for route '${path}'`);
+-      assertFalse(!!settingsMain.shadowRoot!.querySelector(
+-          `.active[slot=view] > :not(${pluginTag}, dom-if)`));
+-    }
+-
+     const routesToVisit: Array<{route: Route, pluginTag: string}> = [
+       {route: routes.PEOPLE, pluginTag: 'settings-people-page-index'},
+       {route: routes.BASIC, pluginTag: 'settings-people-page-index'},
+@@ -93,19 +86,30 @@
+       {route: routes.SYSTEM, pluginTag: 'settings-system-page'},
+       // </if>
+       {route: routes.RESET, pluginTag: 'settings-reset-page'},
++      {route: routes.DAO, pluginTag: 'settings-dao-page'},
++      {route: routes.DAO_AGENT, pluginTag: 'settings-dao-agent-page-index'},
++      {route: routes.DAO_AGENT_DETAILS, pluginTag: 'settings-dao-agent-page-index'},
+       {route: routes.ABOUT, pluginTag: 'settings-about-page'},
+     ];
+ 
+     for (const {route, pluginTag} of routesToVisit) {
+       Router.getInstance().navigateTo(route);
+       await settingsMain.whenViewSwitchingDone();
+-      assertActive(pluginTag, route.path);
++      assertTrue(!!settingsMain.$.switcher.querySelector(
++          `.active[slot=view] > ${pluginTag}`), route.path);
++      const overview = route !== routes.ABOUT && !route.isSubpage();
++      assertEquals(overview, settingsMain.hasAttribute('overview-mode'));
++      for (const view of settingsMain.$.switcher.querySelectorAll('[slot=view]')) {
++        assertEquals(
++            overview ? view.id !== 'about' : view.id === route.section,
++            view.classList.contains('active'), `${route.path}: ${view.id}`);
++      }
+     }
+   });
+ 
+   test('ShowAllViewsWhenSearching', async function() {
+-    // Check initial state.
+-    assertFalse(settingsMain.$.switcher.hasAttribute('show-all'));
++    // The overview displays its sections before and after a search.
++    assertTrue(settingsMain.$.switcher.hasAttribute('show-all'));
+ 
+     // Issue a search query. Expecting the cr-view-manager to show all views.
+     await settingsMain.searchContents('foo');
+@@ -114,18 +118,19 @@
+     // Navigate to a subpage while search results are displayed. Expecting the
+     // cr-view-manager to only show the active view.
+     Router.getInstance().navigateTo(routes.FONTS);
++    await settingsMain.whenViewSwitchingDone();
+     assertFalse(settingsMain.$.switcher.hasAttribute('show-all'));
+ 
+     // Navigate back to the search results. Expecting the cr-view-manager to
+     // show all views.
++    const popped = eventToPromise('popstate', window);
+     Router.getInstance().navigateToPreviousRoute();
+-    await flushTasks();
+-    assertTrue(settingsMain.$.switcher.hasAttribute('show-all'));
+-
+-    // Clear the search query. Expecting the cr-view-manager to only show the
+-    // active view.
++    await popped;
++    await settingsMain.whenViewSwitchingDone();
++    assertTrue(settingsMain.$.switcher.hasAttribute('show-all'));
++
+     await settingsMain.searchContents('');
+-    assertFalse(settingsMain.$.switcher.hasAttribute('show-all'));
++    assertTrue(settingsMain.$.switcher.hasAttribute('show-all'));
+   });
+ 
+   function queryView(id: string): HTMLElement|null {
+@@ -180,23 +185,27 @@
+     await flushTasks();
+     // Case1: Default (non-guest mode)
+     assertFalse(loadTimeData.getBoolean('isGuest'));
+-    let active = settingsMain.$.switcher.querySelector<HTMLElement>(
+-        '.active[slot=view]');
+-    assertTrue(!!active);
+-    assertEquals('people', active.id);
+-
+-    // Case2: Guest mode.
++    for (const id of ['dao', 'agent', 'people', 'privacy', 'search']) {
++      assertTrue(queryView(id)!.classList.contains('active'), id);
++    }
++    assertFalse(queryView('about')!.classList.contains('active'));
++    const sectionStyle = getComputedStyle(queryView('privacy')!);
++    assertEquals('30px', sectionStyle.marginBottom);
++    assertEquals('30px', sectionStyle.scrollMarginTop);
++
++    // Guest mode keeps the overview and exposes only guest-visible sections.
+     createSettingsMain({isGuest: true});
+     await settingsMain.whenViewSwitchingDone();
+-    active = settingsMain.$.switcher.querySelector<HTMLElement>(
+-        '.active[slot=view]');
+-    assertTrue(!!active);
++    assertTrue(settingsMain.hasAttribute('overview-mode'));
++    assertEquals(null, queryView('people'));
++    assertTrue(queryView('search')!.classList.contains('active'));
+     // <if expr="not is_chromeos">
+-    assertEquals('search', active.id);
++    assertEquals(null, queryView('dao'));
++    assertEquals(null, queryView('privacy'));
+     // </if>
+     // <if expr="is_chromeos">
+-    assertEquals('privacy', active.id);
++    assertTrue(queryView('privacy')!.classList.contains('active'));
+     // </if>
+   });
+ 
+   test('ResetProfileBannerShown', function() {

@@ -1,7 +1,8 @@
 diff --git a/chrome/browser/ui/BUILD.gn b/chrome/browser/ui/BUILD.gn
+index 238f8625e42d..40055eb1fba5 100644
 --- a/chrome/browser/ui/BUILD.gn
 +++ b/chrome/browser/ui/BUILD.gn
-@@ -25,6 +25,8 @@
+@@ -26,6 +26,8 @@ import("//rlz/buildflags/buildflags.gni")
  import("//services/screen_ai/buildflags/features.gni")
  import("//third_party/protobuf/proto_library.gni")
  import("//tools/metrics/generate_allowlist_from_histograms_file.gni")
@@ -10,16 +11,7 @@ diff --git a/chrome/browser/ui/BUILD.gn b/chrome/browser/ui/BUILD.gn
  import("//ui/base/ui_features.gni")
  import("//ui/views/features.gni")
  
-@@ -603,7 +605,7 @@
- # The two are already semantically a part of the same target as they allow
- # circular includes from each other.
- static_library("ui") {
--  sources = [
-+  sources = dao_browser_ui_sources + [
-     "tab_helpers.cc",
-     "tab_helpers.h",
-   ]
-@@ -651,7 +653,7 @@
+@@ -1588,7 +1590,7 @@ static_library("ui") {
      "//chrome/browser/ui/webui/subresource_filter",
    ]
  
@@ -28,7 +20,26 @@ diff --git a/chrome/browser/ui/BUILD.gn b/chrome/browser/ui/BUILD.gn
      ":browser_element_identifiers",
      ":browser_otr_state",
      ":browser_ui_prefs",
-@@ -4192,3 +4194,29 @@
+@@ -2293,7 +2295,7 @@ static_library("ui") {
+     ]
+   } else {
+     # !is_android
+-    sources = [
++    sources = dao_browser_ui_sources + [
+       # This file physically lives in //chrome/browser but is compiled here so
+       # that //chrome/browser:browser has no remaining sources. It registers
+       # WebUI interface binders for desktop, which need this target's headers.
+@@ -2612,6 +2614,9 @@ static_library("ui") {
+     # "//chrome/browser:browser_public_dependencies". Non-android circular
+     # dependencies
+     allow_circular_includes_from += [
++      # tab_helpers.cc attaches Dao tab helpers owned by this target.
++      ":tab_helpers_impl",
++
+       # history_embeddings includes headers from //chrome/browser/ui (e.g.
+       # browser.h, browser_window.h) that can't be split out yet.
+       "//chrome/browser/ui/webui/cr_components/history_embeddings",
+@@ -5793,3 +5798,29 @@ if (is_mac) {
      ]
    }
  }

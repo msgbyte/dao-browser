@@ -109,7 +109,7 @@ END_METADATA
 class MiniDaoDownloadGlassBackground : public views::Background {
  public:
   explicit MiniDaoDownloadGlassBackground(int radius) : radius_(radius) {
-    SetColor(SK_ColorWHITE);
+    set_color(SK_ColorWHITE);
   }
 
   void Paint(gfx::Canvas* canvas, views::View* view) const override {

@@ -1,7 +1,8 @@
 diff --git a/chrome/browser/ui/views/frame/browser_view.h b/chrome/browser/ui/views/frame/browser_view.h
+index 6c4807bbaaf0..624ae61f17a3 100644
 --- a/chrome/browser/ui/views/frame/browser_view.h
 +++ b/chrome/browser/ui/views/frame/browser_view.h
-@@ -118,6 +118,26 @@
+@@ -126,6 +126,26 @@ class NativeViewHost;
  class WebView;
  }  // namespace views
  
@@ -25,14 +26,13 @@ diff --git a/chrome/browser/ui/views/frame/browser_view.h b/chrome/browser/ui/vi
 +class DaoToastView;
 +}  // namespace dao
 +
- class CustomFloatingCorner;
- 
  ///////////////////////////////////////////////////////////////////////////////
-@@ -261,6 +281,26 @@
-   SidePanel* side_panel() { return side_panel_; }
+ // BrowserView
+ //
+@@ -270,6 +290,26 @@ class BrowserView : public BrowserWindow,
  
    MultiContentsView* multi_contents_view() { return multi_contents_view_; }
-+
+ 
 +  dao::DaoAddressBarView* dao_address_bar() { return dao_address_bar_; }
 +  dao::DaoSidebarView* dao_sidebar() { return dao_sidebar_; }
 +  dao::DaoCornerOverlayView* dao_corner_overlay() { return dao_corner_overlay_; }
@@ -52,10 +52,11 @@ diff --git a/chrome/browser/ui/views/frame/browser_view.h b/chrome/browser/ui/vi
 +
 +  // Windows caption exclusion in BrowserView coordinates; empty elsewhere.
 +  gfx::Rect GetDaoWindowControlsBounds() const;
- 
++
    // Returns either the Horizontal or Vertical TabStrip.
    TabStripRegionView* tab_strip_view() const;
-@@ -1222,6 +1262,27 @@
+ 
+@@ -1243,6 +1283,27 @@ class BrowserView : public BrowserWindow,
    // should exist if and only if the side_panel_coordinator is created.
    raw_ptr<SidePanel> side_panel_ = nullptr;
  

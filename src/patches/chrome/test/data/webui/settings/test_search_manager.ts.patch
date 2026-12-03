@@ -1,0 +1,14 @@
+diff --git a/chrome/test/data/webui/settings/test_search_manager.ts b/chrome/test/data/webui/settings/test_search_manager.ts
+--- a/chrome/test/data/webui/settings/test_search_manager.ts
++++ b/chrome/test/data/webui/settings/test_search_manager.ts
+@@ -2,8 +2,8 @@
+ // Use of this source code is governed by a BSD-style license that can be
+ // found in the LICENSE file.
+ 
+-import type {SearchManager} from 'chrome://settings/settings.js';
+-import {SearchRequest} from 'chrome://settings/settings.js';
++import type {SearchManager} from '//settings/settings.js';
++import {SearchRequest} from '//settings/settings.js';
+ import {TestBrowserProxy} from 'chrome://webui-test/test_browser_proxy.js';
+ 
+ /**

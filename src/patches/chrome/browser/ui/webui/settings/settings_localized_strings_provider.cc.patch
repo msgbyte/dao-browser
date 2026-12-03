@@ -1,4 +1,5 @@
 diff --git a/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc b/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
+index 01763a850c07..99507484c2f4 100644
 --- a/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
 +++ b/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
 @@ -13,6 +13,7 @@
@@ -9,7 +10,7 @@ diff --git a/chrome/browser/ui/webui/settings/settings_localized_strings_provide
  #include "base/strings/utf_string_conversions.h"
  #include "build/branding_buildflags.h"
  #include "build/build_config.h"
-@@ -68,6 +69,7 @@
+@@ -72,6 +73,7 @@
  #include "chrome/common/url_constants.h"
  #include "chrome/grit/branded_strings.h"
  #include "chrome/grit/generated_resources.h"
@@ -17,7 +18,7 @@ diff --git a/chrome/browser/ui/webui/settings/settings_localized_strings_provide
  #include "components/autofill/content/browser/content_autofill_client.h"
  #include "components/autofill/core/browser/data_manager/payments/payments_data_manager.h"
  #include "components/autofill/core/browser/data_manager/personal_data_manager.h"
-@@ -305,6 +307,8 @@
+@@ -312,6 +314,8 @@ void AddA11yStrings(content::WebUIDataSource* html_source) {
  }
  
  void AddAboutStrings(content::WebUIDataSource* html_source, Profile* profile) {
@@ -26,15 +27,15 @@ diff --git a/chrome/browser/ui/webui/settings/settings_localized_strings_provide
    // Top level About Page strings.
    static constexpr webui::LocalizedString kLocalizedStrings[] = {
        {"aboutProductLogoAlt", IDS_SHORT_PRODUCT_LOGO_ALT_TEXT},
-@@ -326,6 +330,7 @@
+@@ -333,6 +337,7 @@ void AddAboutStrings(content::WebUIDataSource* html_source, Profile* profile) {
         IDS_SETTINGS_ABOUT_PAGE_LEARN_MORE_SYSTEM_REQUIREMENTS},
  #if BUILDFLAG(IS_MAC)
        {"aboutLearnMoreUpdating", IDS_SETTINGS_ABOUT_PAGE_LEARN_MORE_UPDATING},
 +
  #endif
-   };
-   html_source->AddLocalizedStrings(kLocalizedStrings);
-@@ -343,11 +348,16 @@
+ #if BUILDFLAG(GOOGLE_CHROME_BRANDING) || \
+     BUILDFLAG(GOOGLE_CHROME_FOR_TESTING_BRANDING)
+@@ -354,11 +359,16 @@ void AddAboutStrings(content::WebUIDataSource* html_source, Profile* profile) {
    std::u16string browser_version = VersionUI::GetAnnotatedVersionStringForUi();
  
    html_source->AddString("aboutBrowserVersion", browser_version);
@@ -54,7 +55,7 @@ diff --git a/chrome/browser/ui/webui/settings/settings_localized_strings_provide
  
    std::u16string license = l10n_util::GetStringFUTF16(
        IDS_VERSION_UI_LICENSE, chrome::kChromiumProjectURL,
-@@ -4451,6 +4461,353 @@
+@@ -4525,6 +4535,353 @@ void AddExtensionsStrings(content::WebUIDataSource* html_source) {
                                    IDS_SETTINGS_EXTENSIONS_CHECKBOX_LABEL);
  }
  
@@ -408,11 +409,11 @@ diff --git a/chrome/browser/ui/webui/settings/settings_localized_strings_provide
  void AddSecurityKeysStrings(content::WebUIDataSource* html_source) {
    static constexpr webui::LocalizedString kSecurityKeysStrings[] = {
        {"securityBundleResetToDefaultsButtonLabel",
-@@ -4600,6 +4957,7 @@
+@@ -4683,6 +5040,7 @@ void AddLocalizedStrings(content::WebUIDataSource* html_source,
    AddClearBrowsingDataStrings(html_source, profile);
    AddCommonStrings(html_source, profile);
    AddDownloadsStrings(html_source);
 +  AddDaoStrings(html_source);
    AddExtensionsStrings(html_source);
+   AddGeicStrings(html_source);
    AddGlicStrings(html_source, profile);
-   AddPerformanceStrings(html_source);

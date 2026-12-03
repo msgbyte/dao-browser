@@ -16,6 +16,7 @@
 #include "content/public/test/browser_test.h"
 #include "content/public/test/browser_test_utils.h"
 #include "dao/browser/ui/views/dao_command_bar_view.h"
+#include "ui/views/focus/focus_manager.h"
 #include "ui/views/test/mock_activation_controller.h"
 #include "ui/views/widget/widget.h"
 
@@ -53,7 +54,16 @@ class DaoFullscreenEscapeMacBrowserTest : public ExclusiveAccessTest {
             charactersIgnoringModifiers:characters
                               isARepeat:repeat
                                 keyCode:code];
-    [NSApp sendEvent:event];
+    if (type == NSEventTypeKeyDown && code == kVK_Escape &&
+        view()->dao_command_bar()->GetVisible()) {
+      // Browser tests simulate key-window focus while AppKit can remain
+      // inactive. Deliver the press to the actual focused native responder.
+      ASSERT_TRUE(view()->dao_command_bar()->Contains(
+          view()->GetFocusManager()->GetFocusedView()));
+      [window.firstResponder keyDown:event];
+    } else {
+      [NSApp sendEvent:event];
+    }
     base::RunLoop().RunUntilIdle();
   }
 

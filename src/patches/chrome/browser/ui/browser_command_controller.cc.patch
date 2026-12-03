@@ -1,7 +1,8 @@
 diff --git a/chrome/browser/ui/browser_command_controller.cc b/chrome/browser/ui/browser_command_controller.cc
+index 921461b9e9bd..69bae9a59ee3 100644
 --- a/chrome/browser/ui/browser_command_controller.cc
 +++ b/chrome/browser/ui/browser_command_controller.cc
-@@ -104,6 +104,7 @@
+@@ -107,6 +107,7 @@
  #include "chrome/browser/web_applications/web_app_install_params.h"
  #include "chrome/browser/web_applications/web_app_utils.h"
  #include "chrome/common/channel_info.h"
@@ -9,7 +10,7 @@ diff --git a/chrome/browser/ui/browser_command_controller.cc b/chrome/browser/ui
  #include "chrome/common/chrome_features.h"
  #include "chrome/common/content_restriction.h"
  #include "chrome/common/pref_names.h"
-@@ -239,21 +240,7 @@
+@@ -246,21 +247,7 @@ void AppInfoDialogClosedCallback(SessionID session_id,
    }
  }
  
@@ -32,16 +33,16 @@ diff --git a/chrome/browser/ui/browser_command_controller.cc b/chrome/browser/ui
  
  void InvokeAction(actions::ActionId id, actions::ActionItem* scope) {
    actions::ActionManager::Get().FindAction(id, scope)->InvokeAction();
-@@ -1815,7 +1802,7 @@
+@@ -1832,7 +1819,7 @@ void BrowserCommandController::InitCommandState() {
        browser_->GetType() == BrowserWindowInterface::Type::TYPE_NORMAL;
    const bool guest_session = profile()->IsGuestSession();
  
 -  command_updater_->UpdateCommandEnabled(IDC_OPEN_FILE, CanOpenFile(browser_));
 +  command_updater_->UpdateCommandEnabled(IDC_OPEN_FILE, false);
  
-   if (base::FeatureList::IsEnabled(features::kDevToolsShowPolicyDialog)) {
-     const bool dev_tools_enabled = true;
-@@ -2183,7 +2170,7 @@
+   command_updater_->UpdateCommandEnabled(IDC_DEV_TOOLS, true);
+   command_updater_->UpdateCommandEnabled(IDC_DEV_TOOLS_CONSOLE, true);
+@@ -2198,7 +2185,7 @@ void BrowserCommandController::UpdateCommandsForTabState() {
    command_updater_->UpdateCommandEnabled(IDC_VIEW_SOURCE,
                                           CanViewSource(browser_));
  
@@ -50,7 +51,7 @@ diff --git a/chrome/browser/ui/browser_command_controller.cc b/chrome/browser/ui
  
    bool can_create_web_app = web_app::CanCreateWebApp(browser_);
    command_updater_->UpdateCommandEnabled(IDC_INSTALL_PWA, can_create_web_app);
-@@ -2347,7 +2334,7 @@
+@@ -2353,7 +2340,7 @@ void BrowserCommandController::UpdateCommandsForFileSelectionDialogs() {
    }
  
    UpdateSaveAsState();
@@ -59,7 +60,7 @@ diff --git a/chrome/browser/ui/browser_command_controller.cc b/chrome/browser/ui
  }
  
  void BrowserCommandController::UpdateCommandsForFullscreenMode() {
-@@ -2424,9 +2411,14 @@
+@@ -2428,9 +2415,14 @@ void BrowserCommandController::UpdateCommandsForFullscreenMode() {
    // Disable toggling into fullscreen mode if disallowed by pref.
    const bool fullscreen_enabled =
        is_fullscreen ||

@@ -95,6 +95,7 @@ IN_PROC_BROWSER_TEST_F(DaoTabDragMacBrowserTest,
     };
     for (const auto& test : cases) {
       host.screen_point_.reset();
+      [view draggingSession:session willBeginAtPoint:NSZeroPoint];
       [view draggingSession:session
                endedAtPoint:test.cocoa
                   operation:NSDragOperationNone];

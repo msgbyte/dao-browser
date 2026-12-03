@@ -1,4 +1,5 @@
 diff --git a/chrome/browser/ui/webui/settings/settings_ui.cc b/chrome/browser/ui/webui/settings/settings_ui.cc
+index c1bb5d445e89..3e89a5e95827 100644
 --- a/chrome/browser/ui/webui/settings/settings_ui.cc
 +++ b/chrome/browser/ui/webui/settings/settings_ui.cc
 @@ -147,6 +147,9 @@
@@ -11,18 +12,18 @@ diff --git a/chrome/browser/ui/webui/settings/settings_ui.cc b/chrome/browser/ui
  #include "device/vr/buildflags/buildflags.h"
  #include "printing/buildflags/buildflags.h"
  #include "services/device/public/cpp/device_features.h"
-@@ -251,6 +254,10 @@
+@@ -251,6 +254,10 @@ SettingsUI::SettingsUI(content::WebUI* web_ui)
+ 
    AddSettingsPageUIHandler(std::make_unique<AccessibilityMainHandler>());
    AddSettingsPageUIHandler(std::make_unique<BrowserLifetimeHandler>());
-   AddSettingsPageUIHandler(
++  AddSettingsPageUIHandler(
 +      std::make_unique<dao::DaoMcpSettingsHandler>());
 +  web_ui->AddMessageHandler(std::make_unique<dao::DaoAgentSettingsHandler>());
 +  web_ui->AddMessageHandler(std::make_unique<dao::DaoFolderSettingsHandler>());
-+  AddSettingsPageUIHandler(
+   AddSettingsPageUIHandler(
        std::make_unique<ClearBrowsingDataHandler>(web_ui, profile));
    AddSettingsPageUIHandler(std::make_unique<SafetyHubHandler>(profile));
-   AddSettingsPageUIHandler(std::make_unique<DictationHandler>());
-@@ -307,9 +314,7 @@
+@@ -310,9 +317,7 @@ SettingsUI::SettingsUI(content::WebUI* web_ui)
    AddSettingsPageUIHandler(std::make_unique<MacSystemSettingsHandler>());
  #endif
  
@@ -33,19 +34,22 @@ diff --git a/chrome/browser/ui/webui/settings/settings_ui.cc b/chrome/browser/ui
  
    html_source->AddBoolean("shouldUseMetricsConsentRestructure",
                            metrics::MetricsReportingChoiceService::
-@@ -657,9 +662,5 @@
--  // Within the AI subpage are separate sections for Glic and for all other AI
--  // features, the visibility of these are separately controlled but we want to
--  // show the subpage if any of the AI features or Glic are enabled.
--  html_source->AddBoolean("showAiPage", show_glic_section ||
--                                            show_ai_features_section ||
--                                            enable_ai_mode_search);
+@@ -655,12 +660,8 @@ SettingsUI::SettingsUI(content::WebUI* web_ui)
+   show_ai_features_section |= show_on_device_ai_settings;
+ #endif  // BUILDFLAG(GOOGLE_CHROME_BRANDING)
+ 
+-  // Within the AI subpage are separate sections for Glic, for GEIC, and for all
+-  // other AI features. The visibility of these is separately controlled, but
+-  // we want to show the subpage if any of them are enabled.
+-  html_source->AddBoolean("showAiPage",
+-                          show_glic_section || show_ai_features_section ||
+-                              enable_ai_mode_search || show_geic_section);
 +  // Dao exposes its own agent settings instead of Chromium's Google AI page.
 +  html_source->AddBoolean("showAiPage", false);
    html_source->AddBoolean("showAiPageAiFeatureSection",
                            show_ai_features_section);
  
-@@ -911,9 +912,7 @@
+@@ -914,9 +915,7 @@ void SettingsUI::UpdateShowGlicState() {
    base::DictValue update;
    update.Set("showGlicSettings", show_glic);
    update.Set("glicDisallowedByAdmin", enablement.DisallowedByAdmin());

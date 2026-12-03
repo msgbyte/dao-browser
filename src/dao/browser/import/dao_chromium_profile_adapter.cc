@@ -24,6 +24,7 @@
 #include "base/values.h"
 #include "components/sessions/core/command_storage_backend.h"
 #include "components/sessions/core/command_storage_manager.h"
+#include "components/sessions/core/command_storage_read_status.h"
 #include "components/sessions/core/serialized_navigation_entry.h"
 #include "components/sessions/core/session_command.h"
 #include "components/sessions/core/session_service_commands.h"
@@ -261,7 +262,7 @@ DaoChromiumProfileAdapter::ReadTabCommands() {
       /*encryptor=*/nullptr);
   sessions::CommandStorageBackend::ReadCommandsResult commands =
       backend->ReadLastSessionCommands();
-  if (commands.error_reading) {
+  if (sessions::IsCommandStorageReadError(commands.status)) {
     return ReadFailure<std::unique_ptr<sessions::SessionCommand>>(
         "session_read_failed");
   }

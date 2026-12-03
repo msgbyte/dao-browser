@@ -1,12 +1,10 @@
 diff --git a/chrome/test/data/webui/settings/settings_browsertest.cc b/chrome/test/data/webui/settings/settings_browsertest.cc
-index 382856939e..0000000001 100644
 --- a/chrome/test/data/webui/settings/settings_browsertest.cc
 +++ b/chrome/test/data/webui/settings/settings_browsertest.cc
-@@ -253,6 +253,22 @@ IN_PROC_BROWSER_TEST_F(SettingsTest, DownloadsPage) {
+@@ -194,6 +194,22 @@ IN_PROC_BROWSER_TEST_F(SettingsTest, DownloadsPage) {
    RunTest("settings/downloads_page_test.js", "mocha.run()");
  }
--
-+
+ 
 +// Dao uses dao:// as content::kChromeUIScheme, while WebUIMochaBrowserTest's
 +// webui-test loader still imports protocol-relative chrome://webui-test
 +// modules. Keep this referenced for WebUI TS build coverage, but do not run
@@ -26,3 +24,30 @@ index 382856939e..0000000001 100644
  IN_PROC_BROWSER_TEST_F(SettingsTest, DropdownMenu) {
    RunTest("settings/dropdown_menu_test.js", "mocha.run()");
  }
+@@ -320,7 +336,8 @@ IN_PROC_BROWSER_TEST_F(SettingsTest, DISABLED_MainPage) {
+ #define MAYBE_SettingsMain SettingsMain
+ #endif
+ IN_PROC_BROWSER_TEST_F(SettingsTest, MAYBE_SettingsMain) {
+-  RunTest("settings/settings_main_plugins_test.js", "mocha.run()");
++  RunTestWithoutTestLoader("settings/settings_main_plugins_test.js",
++                           "mocha.run()");
+ }
+ 
+ #if BUILDFLAG(GOOGLE_CHROME_BRANDING) && !BUILDFLAG(IS_CHROMEOS)
+@@ -537,12 +554,13 @@ IN_PROC_BROWSER_TEST_F(SettingsTest, GmailOtpDisclaimerDialog) {
+ }
+ 
+ IN_PROC_BROWSER_TEST_F(SettingsTest, WebuiRefresh2026) {
+-  RunTest("settings/settings_ui_test.js", "runMochaSuite('WebuiRefresh2026')");
++  RunTestWithoutTestLoader("settings/settings_ui_test.js",
++                           "runMochaSuite('WebuiRefresh2026')");
+ }
+ 
+ IN_PROC_BROWSER_TEST_F(SettingsTest, SettingsRefresh2026) {
+-  RunTest("settings/settings_ui_test.js",
+-          "runMochaSuite('SettingsRefresh2026')");
++  RunTestWithoutTestLoader("settings/settings_ui_test.js",
++                           "runMochaSuite('SettingsRefresh2026')");
+ }
+ 
+ IN_PROC_BROWSER_TEST_F(SettingsTest, ActiveTimer) {

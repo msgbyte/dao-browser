@@ -29,6 +29,7 @@
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_manager.h"
 #include "chrome/browser/profiles/profile_test_util.h"
+#include "chrome/browser/tab_list/constants.h"
 #include "chrome/browser/tab_list/tab_list_interface.h"
 #include "chrome/browser/ui/browser.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
@@ -42,6 +43,8 @@
 #include "components/javascript_dialogs/app_modal_dialog_view.h"
 #include "components/keep_alive_registry/keep_alive_types.h"
 #include "components/keep_alive_registry/scoped_keep_alive.h"
+#include "components/omnibox/browser/autocomplete_match.h"
+#include "components/omnibox/browser/autocomplete_match_type.h"
 #include "components/prefs/pref_service.h"
 #include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/web_contents.h"
@@ -218,7 +221,7 @@ IN_PROC_BROWSER_TEST_F(DaoAgentSpaceBrowserTest,
   bar->SetUserInputAndInlineAutocompletionForTesting(u"handoff", u"");
   // Chromium can flag an ordinary bookmark when its URL is open in a space.
   AutocompleteMatch bookmark(nullptr, 1000, false,
-                             AutocompleteMatchType::BOOKMARK_TITLE);
+                             omnibox::AutocompleteMatchType::kBookmarkTitle);
   bookmark.destination_url = url;
   bookmark.contents = bookmark.fill_into_edit = u"Handoff notes";
   bookmark.contents_class = {
@@ -810,7 +813,8 @@ IN_PROC_BROWSER_TEST_F(DaoAgentSpaceBrowserTest,
   EXPECT_EQ(true, result.data.GetDict().FindBool("interrupted"));
   EXPECT_EQ(false, result.data.GetDict().FindBool("success"));
   EXPECT_TRUE(result.data.GetDict().FindDict("user_changes"));
-  EXPECT_EQ(base::Value(false), Eval(space_id, "window.replayed === true"));
+  EXPECT_EQ(false, content::EvalJs(Space(space_id)->GetCurrentContents(),
+                                   "window.replayed === true"));
 }
 
 IN_PROC_BROWSER_TEST_F(DaoAgentSpaceBrowserTest,
@@ -924,14 +928,18 @@ IN_PROC_BROWSER_TEST_F(DaoAgentSpaceBrowserTest,
     const std::string first_tab_id =
         *initial_tabs[0].GetDict().FindString("tab_id");
     TabListInterface* task_tabs = TabListInterface::From(space->browser());
-    auto* second_tab = task_tabs->OpenTab(second, -1, /*foreground=*/true);
-    ASSERT_TRUE(second_tab);
-    ASSERT_TRUE(content::WaitForLoadStop(second_tab->GetContents()));
+    task_tabs->OpenTab(second, tab_list::kNoTabIndex, /*foreground=*/true);
+    content::WebContents* second_page = task_tabs->GetActiveTab()->GetContents();
+    ASSERT_TRUE(content::WaitForLoadStop(second_page));
+    ASSERT_EQ(second, second_page->GetLastCommittedURL());
+    const base::ListValue open_tabs = space->SerializeTabs();
     if (finish) {
-      ASSERT_FALSE(Call("finish_space", base::DictValue()
-                                            .Set("space_id", id)
-                                            .Set("summary", "Found both pages"))
-                       .error);
+      auto finished =
+          Call("finish_space", base::DictValue()
+                                   .Set("space_id", id)
+                                   .Set("keep", base::ListValue())
+                                   .Set("summary", "Found both pages"));
+      ASSERT_FALSE(finished.error) << finished.error->message;
     } else {
       ASSERT_TRUE(service_->Stop(id));
     }
@@ -941,9 +949,7 @@ IN_PROC_BROWSER_TEST_F(DaoAgentSpaceBrowserTest,
     const base::ListValue* final_tabs = data.FindList("tabs");
     ASSERT_TRUE(final_tabs);
     ASSERT_EQ(2u, final_tabs->size());
-    EXPECT_EQ(first.spec(), *(*final_tabs)[0].GetDict().FindString("url"));
-    EXPECT_EQ(second.spec(), *(*final_tabs)[1].GetDict().FindString("url"));
-    EXPECT_TRUE((*final_tabs)[1].GetDict().FindBool("active").value_or(false));
+    EXPECT_EQ(open_tabs, *final_tabs);
 
     DaoAgentSpace restored(service_, "restored", "Task",
                            DaoToolClient::kDaoAgent, "Test", nullptr);

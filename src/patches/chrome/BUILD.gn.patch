@@ -1,6 +1,8 @@
+diff --git a/chrome/BUILD.gn b/chrome/BUILD.gn
+index d98c86e5dace..07e6a81e0c7c 100644
 --- a/chrome/BUILD.gn
 +++ b/chrome/BUILD.gn
-@@ -52,6 +52,7 @@
+@@ -52,6 +52,7 @@ if (is_android) {
    import("//chrome/browser/buildflags.gni")
    import("//chrome/updater/branding.gni")
    import("//chrome/version.gni")
@@ -8,7 +10,7 @@
    import("//content/public/app/mac_helpers.gni")
    import("//media/cdm/library_cdm/cdm_paths.gni")
    import("//services/on_device_model/on_device_model.gni")
-@@ -87,12 +88,12 @@
+@@ -87,12 +88,12 @@ if (is_win) {
      # initialexe/ is used so that the we can reorder imports and write back to
      # the final destination at $root_out_dir/.
      inputs = [
@@ -25,7 +27,7 @@
      ]
      args = [
        "-i",
-@@ -150,7 +151,7 @@
+@@ -155,7 +156,7 @@ if (!is_android && !is_mac) {
    }
  
    if (is_win) {
@@ -34,7 +36,7 @@
    } else {
      _chrome_output_name = "chrome"
    }
-@@ -515,6 +516,11 @@
+@@ -520,6 +521,11 @@ if (is_win) {
        "--scm=1",
        "--bundle_id=$chrome_mac_bundle_id",
      ]
@@ -46,15 +48,15 @@
      if (enable_updater) {
        args += [ "--privileged_helper_id=$privileged_helper_name" ]
        if (is_chrome_branded) {
-@@ -558,6 +564,7 @@
+@@ -560,6 +566,7 @@ if (is_win) {
        "//build/config/compiler:compiler_buildflags",
        "//chrome/common:buildflags",
        "//chrome/common:version_header",
 +      "//dao/browser/updater:dao_sparkle_framework_bundle_data",
      ]
  
-     if (enable_updater) {
-@@ -604,6 +611,8 @@
+     bundle_deps = [
+@@ -612,6 +619,8 @@ if (is_win) {
          rebase_path(inputs[0], root_out_dir),
          "--allow",
          "/usr/lib/libSystem.B.dylib",
@@ -63,7 +65,7 @@
        ]
        deps = [ ":chrome_app" ]
      }
-@@ -1693,11 +1702,16 @@
+@@ -1705,11 +1714,16 @@ if (is_win) {
    }
  }
  

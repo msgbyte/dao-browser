@@ -1,7 +1,15 @@
 diff --git a/chrome/browser/ui/toasts/toast_controller_interactive_ui_test.cc b/chrome/browser/ui/toasts/toast_controller_interactive_ui_test.cc
 --- a/chrome/browser/ui/toasts/toast_controller_interactive_ui_test.cc
 +++ b/chrome/browser/ui/toasts/toast_controller_interactive_ui_test.cc
-@@ -325,6 +325,17 @@
+@@ -50,6 +50,7 @@
+ #include "ui/views/bubble/bubble_dialog_delegate_view.h"
+ #include "ui/views/controls/button/button.h"
+ #include "ui/views/controls/button/md_text_button.h"
++#include "ui/views/controls/webview/webview.h"
+ #include "ui/views/focus/focus_manager.h"
+ #include "ui/views/interaction/interactive_views_test.h"
+ #include "ui/views/view.h"
+@@ -325,6 +326,17 @@
        })));
  }
  

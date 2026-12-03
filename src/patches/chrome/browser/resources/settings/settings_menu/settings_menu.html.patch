@@ -1,7 +1,8 @@
 diff --git a/chrome/browser/resources/settings/settings_menu/settings_menu.html b/chrome/browser/resources/settings/settings_menu/settings_menu.html
+index 0d30190f42bf..a7d1d909394e 100644
 --- a/chrome/browser/resources/settings/settings_menu/settings_menu.html
 +++ b/chrome/browser/resources/settings/settings_menu/settings_menu.html
-@@ -30,23 +30,157 @@
+@@ -64,13 +64,99 @@
          margin-top: 8px;
        }
  
@@ -72,10 +73,9 @@ diff --git a/chrome/browser/resources/settings/settings_menu/settings_menu.html 
          #menu {
 -          color: var(--cr-primary-text-color);
 +          color: var(--dao-settings-text);
-         }
- 
-         .menu-separator {
--          border-bottom: var(--cr-separator-line);  /* override */
++        }
++
++        .menu-separator {
 +          border-bottom-color: var(--dao-settings-border-subtle);
 +        }
 +      }
@@ -89,10 +89,11 @@ diff --git a/chrome/browser/resources/settings/settings_menu/settings_menu.html 
 +          flex-direction: row;
 +          gap: 4px;
 +          min-width: max-content;
-+        }
-+
+         }
+ 
 +        .dao-settings-menu-label,
-+        .menu-separator {
+         .menu-separator {
+-          border-bottom: var(--cr-separator-line);  /* override */
 +          display: none;
 +        }
 +
@@ -102,8 +103,10 @@ diff --git a/chrome/browser/resources/settings/settings_menu/settings_menu.html 
 +          width: auto;
          }
        }
-     </style>
  
+@@ -83,11 +169,59 @@
+       }
+     </style>
      <div role="navigation">
 -      <cr-menu-selector id="menu" selectable="a:not(#extensionsLink)"
 -          attr-for-selected="href" on-iron-activate="onSelectorActivate_"
@@ -164,7 +167,7 @@ diff --git a/chrome/browser/resources/settings/settings_menu/settings_menu.html 
              class="cr-nav-menu-item">
  <if expr="not _google_chrome">
            <cr-icon icon="settings:person"></cr-icon>
-@@ -58,6 +192,7 @@
+@@ -99,6 +233,7 @@
            <cr-ripple></cr-ripple>
          </a>
          <a role="menuitem" id="autofill" href="/autofill"
@@ -172,8 +175,8 @@ diff --git a/chrome/browser/resources/settings/settings_menu/settings_menu.html 
              on-click="onAutofillClick_"
              class="cr-nav-menu-item"
              hidden="[[!pageVisibility_.yourSavedInfo]]">
-@@ -65,7 +200,7 @@
-           $i18n{autofillPageTitle}
+@@ -106,7 +241,7 @@
+           <span class="menu-label">$i18n{autofillPageTitle}</span>
            <cr-ripple></cr-ripple>
          </a>
 -        <a role="menuitem" id="privacy" href="/privacy"
@@ -181,7 +184,7 @@ diff --git a/chrome/browser/resources/settings/settings_menu/settings_menu.html 
              hidden="[[!pageVisibility_.privacy]]"
              class="cr-nav-menu-item">
            <cr-icon icon="settings:security"></cr-icon>
-@@ -73,13 +208,14 @@
+@@ -114,13 +249,14 @@
            <cr-ripple></cr-ripple>
          </a>
          <a role="menuitem" id="performance" href="/performance"
@@ -189,7 +192,7 @@ diff --git a/chrome/browser/resources/settings/settings_menu/settings_menu.html 
              class="cr-nav-menu-item"
              hidden="[[!pageVisibility_.performance]]">
            <cr-icon icon="settings:speed"></cr-icon>
-           $i18n{performancePageTitle}
+           <span class="menu-label">$i18n{performancePageTitle}</span>
            <cr-ripple></cr-ripple>
          </a>
 -        <a role="menuitem" id="ai" href="/ai"
@@ -197,7 +200,7 @@ diff --git a/chrome/browser/resources/settings/settings_menu/settings_menu.html 
              hidden="[[!showAiPageMenuItem_(showAiPage_, pageVisibility_.ai)]]"
              class="cr-nav-menu-item">
            <cr-icon icon="settings20:button-magic"></cr-icon>
-@@ -87,20 +223,22 @@
+@@ -128,20 +264,22 @@
            <cr-ripple></cr-ripple>
          </a>
          <a role="menuitem" id="appearance" href="/appearance"
@@ -205,14 +208,14 @@ diff --git a/chrome/browser/resources/settings/settings_menu/settings_menu.html 
              hidden="[[!pageVisibility_.appearance]]"
              class="cr-nav-menu-item">
            <cr-icon icon="settings:palette"></cr-icon>
-           $i18n{appearancePageTitle}
+           <span class="menu-label">$i18n{appearancePageTitle}</span>
            <cr-ripple></cr-ripple>
          </a>
 -        <a role="menuitem" id="search" href="/search" class="cr-nav-menu-item">
 +        <a role="menuitem" id="search" href="/search" data-section="search"
 +            class="cr-nav-menu-item">
            <cr-icon icon="settings:search"></cr-icon>
-           $i18n{searchPageTitle}
+           <span class="menu-label">$i18n{searchPageTitle}</span>
            <cr-ripple></cr-ripple>
          </a>
  <if expr="not is_chromeos">
@@ -221,8 +224,8 @@ diff --git a/chrome/browser/resources/settings/settings_menu/settings_menu.html 
 +          href="/defaultBrowser" data-section="defaultBrowser"
            hidden="[[!pageVisibility_.defaultBrowser]]">
            <cr-icon icon="settings:web-asset"></cr-icon>
-           $i18n{defaultBrowser}
-@@ -108,6 +246,7 @@
+           <span class="menu-label">$i18n{defaultBrowser}</span>
+@@ -149,6 +287,7 @@
          </a>
  </if>
          <a role="menuitem" id="onStartup" href="/onStartup"
@@ -230,7 +233,7 @@ diff --git a/chrome/browser/resources/settings/settings_menu/settings_menu.html 
              class="cr-nav-menu-item"
              hidden="[[!pageVisibility_.onStartup]]">
            <cr-icon icon="settings:power-settings-new"></cr-icon>
-@@ -116,6 +255,7 @@
+@@ -157,6 +296,7 @@
          </a>
          <div class="menu-separator"></div>
          <a role="menuitem" id="languages" href="/languages"
@@ -238,7 +241,7 @@ diff --git a/chrome/browser/resources/settings/settings_menu/settings_menu.html 
              class="cr-nav-menu-item"
              hidden="[[!pageVisibility_.languages]]">
            <cr-icon icon="settings:translate"></cr-icon>
-@@ -123,6 +263,7 @@
+@@ -164,6 +304,7 @@
            <cr-ripple></cr-ripple>
          </a>
          <a role="menuitem" id="downloads" href="/downloads"
@@ -246,7 +249,7 @@ diff --git a/chrome/browser/resources/settings/settings_menu/settings_menu.html 
              class="cr-nav-menu-item"
              hidden="[[!pageVisibility_.downloads]]">
            <cr-icon icon="settings:download"></cr-icon>
-@@ -130,6 +271,7 @@
+@@ -171,6 +312,7 @@
            <cr-ripple></cr-ripple>
          </a>
          <a role="menuitem" id="accessibility" href="/accessibility"
@@ -254,7 +257,7 @@ diff --git a/chrome/browser/resources/settings/settings_menu/settings_menu.html 
              class="cr-nav-menu-item"
              hidden="[[!pageVisibility_.a11y]]">
            <cr-icon icon="settings:accessibility"></cr-icon>
-@@ -137,14 +279,15 @@
+@@ -178,14 +320,15 @@
            <cr-ripple></cr-ripple>
          </a>
  <if expr="not is_chromeos">
@@ -263,7 +266,7 @@ diff --git a/chrome/browser/resources/settings/settings_menu/settings_menu.html 
 +            class="cr-nav-menu-item"
              hidden="[[!pageVisibility_.system]]">
            <cr-icon icon="settings:build"></cr-icon>
-           $i18n{systemPageTitle}
+           <span class="menu-label">$i18n{systemPageTitle}</span>
            <cr-ripple></cr-ripple>
          </a>
  </if>
@@ -271,8 +274,8 @@ diff --git a/chrome/browser/resources/settings/settings_menu/settings_menu.html 
 +        <a role="menuitem" id="reset" href="/reset" data-section="reset"
              hidden="[[!pageVisibility_.reset]]" class="cr-nav-menu-item">
            <cr-icon icon="settings:restart-alt"></cr-icon>
-           $i18n{resetPageTitle}
-@@ -153,7 +296,7 @@
+           <span class="menu-label">$i18n{resetPageTitle}</span>
+@@ -194,7 +337,7 @@
          <div hidden="[[hideBottomMenuSeparator_(pageVisibility_)]]"
              class="menu-separator"></div>
          <a role="menuitem" id="extensionsLink" class="cr-nav-menu-item"

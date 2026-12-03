@@ -1,5 +1,5 @@
 diff --git a/content/public/browser/url_data_source.cc b/content/public/browser/url_data_source.cc
-index 577a8e77b2..1471053840 100644
+index 78be525fbad3..20ec4d5ce9eb 100644
 --- a/content/public/browser/url_data_source.cc
 +++ b/content/public/browser/url_data_source.cc
 @@ -76,7 +76,7 @@ std::string URLDataSource::GetContentSecurityPolicy(
@@ -11,12 +11,13 @@ index 577a8e77b2..1471053840 100644
      case network::mojom::CSPDirectiveName::FrameAncestors:
        return "frame-ancestors 'none';";
      case network::mojom::CSPDirectiveName::RequireTrustedTypesFor:
-@@ -133,7 +133,7 @@ bool URLDataSource::ShouldServiceRequest(const GURL& url,
-                                          BrowserContext* browser_context,
-                                          int render_process_id) {
-   return url.SchemeIs(kChromeDevToolsScheme) || url.SchemeIs(kChromeUIScheme) ||
--         url.SchemeIs(kChromeUIUntrustedScheme);
-+         url.SchemeIs("chrome") || url.SchemeIs(kChromeUIUntrustedScheme);
+@@ -137,8 +137,8 @@ bool URLDataSource::ShouldServiceRequest(const GURL& url,
+   // TODO(https://crbug.com/562108905): We could tighten this for
+   // chrome-untrusted so that we only service requests for chrome-untrusted if
+   // the datasource is chrome-untrusted.
+-  return url.SchemeIs(kChromeUIScheme) ||
++  return url.SchemeIs(kChromeUIScheme) || url.SchemeIs("chrome") ||
+          url.SchemeIs(kChromeUIUntrustedScheme);
  }
  
  bool URLDataSource::ShouldServeMimeTypeAsContentTypeHeader() {

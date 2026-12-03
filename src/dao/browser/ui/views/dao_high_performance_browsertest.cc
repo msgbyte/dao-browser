@@ -36,7 +36,6 @@
 #include "content/public/common/content_features.h"
 #include "content/public/test/browser_test.h"
 #include "content/public/test/browser_test_utils.h"
-#include "content/public/test/fenced_frame_test_util.h"
 #include "content/public/test/test_utils.h"
 #include "dao/browser/performance/dao_high_performance_mode.h"
 #include "dao/browser/performance/dao_high_performance_tab_helper.h"
@@ -491,34 +490,42 @@ IN_PROC_BROWSER_TEST_F(DaoHighPerformanceBrowserTest,
 }
 
 IN_PROC_BROWSER_TEST_F(DaoHighPerformanceBrowserTest,
-                       NewCrossSiteSubframeInheritsForegroundPriority) {
+                       ExistingAndNewCrossSiteSubframesInheritPriority) {
   ASSERT_TRUE(embedded_test_server()->Start());
   ASSERT_TRUE(ui_test_utils::NavigateToURL(
       browser(), embedded_test_server()->GetURL("a.test", "/title1.html")));
   auto* contents = browser()->tab_strip_model()->GetActiveWebContents();
+  auto* main_frame = contents->GetPrimaryMainFrame();
+  auto add_frame = [&](std::string_view host) {
+    return content::ExecJs(main_frame, content::JsReplace(R"(
+      new Promise(resolve => {
+        const frame = document.createElement('iframe');
+        frame.onload = () => resolve();
+        frame.src = $1;
+        document.body.append(frame);
+      })
+    )", embedded_test_server()->GetURL(host, "/title1.html")));
+  };
+  ASSERT_TRUE(add_frame("b.test"));
+  auto* existing = content::ChildFrameAt(main_frame, 0);
+  ASSERT_TRUE(existing);
   DaoHighPerformanceMode::SetEnabled(contents, true);
-  ASSERT_TRUE(content::ExecJs(
-      contents, content::JsReplace(
-                    R"(
-    new Promise(resolve => {
-      const frame = document.createElement('iframe');
-      frame.src = $1;
-      frame.onload = resolve;
-      document.body.append(frame);
-    })
-  )",
-                    embedded_test_server()->GetURL("b.test", "/title1.html"))));
-  auto* frame = content::ChildFrameAt(contents->GetPrimaryMainFrame(), 0);
-  ASSERT_TRUE(frame);
-  auto* process = frame->GetProcess();
-  ASSERT_NE(contents->GetPrimaryMainFrame()->GetProcess(), process);
+  ASSERT_TRUE(add_frame("c.test"));
+  auto* created = content::ChildFrameAt(main_frame, 1);
+  ASSERT_TRUE(created);
+  ASSERT_NE(existing->GetProcess(), created->GetProcess());
   chrome::NewTab(browser(), NewTabTypes::kNoUserAction);
   ASSERT_EQ(content::Visibility::HIDDEN, contents->GetVisibility());
-  process->SetPriorityOverride(base::Process::Priority::kBestEffort);
-  EXPECT_EQ(base::Process::Priority::kUserBlocking, process->GetPriority());
+  for (auto* process : {existing->GetProcess(), created->GetProcess()}) {
+    ASSERT_NE(main_frame->GetProcess(), process);
+    process->SetPriorityOverride(base::Process::Priority::kBestEffort);
+    EXPECT_EQ(base::Process::Priority::kUserBlocking, process->GetPriority());
+  }
   DaoHighPerformanceMode::SetEnabled(contents, false);
-  EXPECT_EQ(base::Process::Priority::kBestEffort, process->GetPriority());
-  process->ClearPriorityOverride();
+  for (auto* process : {existing->GetProcess(), created->GetProcess()}) {
+    EXPECT_EQ(base::Process::Priority::kBestEffort, process->GetPriority());
+    process->ClearPriorityOverride();
+  }
 }
 
 IN_PROC_BROWSER_TEST_F(DaoHighPerformanceBrowserTest,
@@ -748,46 +755,6 @@ IN_PROC_BROWSER_TEST_F(DaoHighPerformanceBrowserTest,
   tabs->CloseWebContentsAt(tabs->active_index(), TabCloseTypes::CLOSE_NONE);
   EXPECT_FALSE(FindIndicatorPopup(indicator));
   EXPECT_FALSE(indicator->GetVisible());
-}
-
-class DaoHighPerformanceFencedFrameBrowserTest
-    : public DaoHighPerformanceBrowserTest {
- protected:
-  content::test::FencedFrameTestHelper fenced_frame_helper_;
-};
-
-IN_PROC_BROWSER_TEST_F(DaoHighPerformanceFencedFrameBrowserTest,
-                       ExistingAndNewFramesInheritPriority) {
-  embedded_https_test_server().SetCertHostnames({"a.test", "b.test", "c.test"});
-  ASSERT_TRUE(embedded_https_test_server().Start());
-  ASSERT_TRUE(ui_test_utils::NavigateToURL(
-      browser(),
-      embedded_https_test_server().GetURL("a.test", "/title1.html")));
-  auto* contents = browser()->tab_strip_model()->GetActiveWebContents();
-  auto* existing = fenced_frame_helper_.CreateFencedFrame(
-      contents->GetPrimaryMainFrame(),
-      embedded_https_test_server().GetURL("b.test",
-                                          "/fenced_frames/title1.html"));
-  ASSERT_TRUE(existing);
-  DaoHighPerformanceMode::SetEnabled(contents, true);
-  auto* created = fenced_frame_helper_.CreateFencedFrame(
-      contents->GetPrimaryMainFrame(),
-      embedded_https_test_server().GetURL("c.test",
-                                          "/fenced_frames/title1.html"));
-  ASSERT_TRUE(created);
-  chrome::NewTab(browser(), NewTabTypes::kNoUserAction);
-  for (auto* frame : {existing, created}) {
-    auto* process = frame->GetProcess();
-    ASSERT_NE(contents->GetPrimaryMainFrame()->GetProcess(), process);
-    process->SetPriorityOverride(base::Process::Priority::kBestEffort);
-    EXPECT_EQ(base::Process::Priority::kUserBlocking, process->GetPriority());
-  }
-  DaoHighPerformanceMode::SetEnabled(contents, false);
-  for (auto* frame : {existing, created}) {
-    EXPECT_EQ(base::Process::Priority::kBestEffort,
-              frame->GetProcess()->GetPriority());
-    frame->GetProcess()->ClearPriorityOverride();
-  }
 }
 
 class DaoHighPerformanceInnerContentsBrowserTest

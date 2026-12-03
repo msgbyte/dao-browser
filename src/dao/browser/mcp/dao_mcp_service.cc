@@ -1579,21 +1579,20 @@ void DaoMcpService::HandleToolsList(ConnectionState& connection,
       input_schema.Set("properties", base::DictValue());
       properties = input_schema.FindDict("properties");
     }
+    base::DictValue* reason = properties->EnsureDict("reason");
+    reason->Set("type", "string");
+    reason->Set("minLength", 1);
+    reason->Set("maxLength", 1024);
     if (definition->name != "request_user_help") {
-      properties->Set(
-          "reason",
-          base::DictValue()
-              .Set("type", "string")
-              .Set("minLength", 1)
-              .Set("maxLength", 1024)
-              .Set("description",
-                   "Required on the first tool call and every "
-                   "request_tab_access, get_site_skills or save_skill. Explain "
-                   "why this access is needed for the user's task; Dao shows "
-                   "this reason in the permission dialog. Use non-blank text "
-                   "within 1024 UTF-8 bytes. May be omitted after requesting "
-                   "permission, except for request_tab_access, get_site_skills "
-                   "and save_skill."));
+      reason->Set(
+          "description",
+          "Required on the first tool call and every "
+          "request_tab_access, get_site_skills or save_skill. Explain "
+          "why this access is needed for the user's task; Dao shows "
+          "this reason in the permission dialog. Use non-blank text "
+          "within 1024 UTF-8 bytes. May be omitted after requesting "
+          "permission, except for request_tab_access, get_site_skills "
+          "and save_skill.");
     }
     if (definition->name == "get_site_skills" ||
         definition->name == "save_skill") {

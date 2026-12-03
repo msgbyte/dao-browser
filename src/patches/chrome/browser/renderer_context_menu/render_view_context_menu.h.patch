@@ -1,8 +1,8 @@
 diff --git a/chrome/browser/renderer_context_menu/render_view_context_menu.h b/chrome/browser/renderer_context_menu/render_view_context_menu.h
-index f9174e34ba..2ec0ce16cb 100644
+index 836cc56f67cc..61446d103d9a 100644
 --- a/chrome/browser/renderer_context_menu/render_view_context_menu.h
 +++ b/chrome/browser/renderer_context_menu/render_view_context_menu.h
-@@ -19,6 +19,7 @@
+@@ -20,6 +20,7 @@
  #include "chrome/browser/ui/autofill/autofill_context_menu_manager.h"
  #include "chrome/common/chrome_render_frame.mojom.h"
  #include "components/compose/buildflags.h"
@@ -10,9 +10,9 @@ index f9174e34ba..2ec0ce16cb 100644
  #include "components/custom_handlers/protocol_handler_registry.h"
  #include "components/lens/buildflags.h"
  #include "components/lens/lens_overlay_invocation_source.h"
-@@ -630,6 +631,15 @@ class RenderViewContextMenu
-   bool glic_item_shown_ = false;
-   bool glic_item_executed_ = false;
+@@ -663,6 +664,15 @@ class RenderViewContextMenu
+   // out if the tab navigated while the menu was open.
+   const content::WeakDocumentPtr source_document_at_menu_open_;
  
 +  // Dao: QR code decode pipeline for the image context menu.
 +  void ExecuteDecodeQrCode();

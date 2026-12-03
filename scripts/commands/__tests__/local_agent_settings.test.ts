@@ -159,7 +159,7 @@ describe('manual local agent integration', () => {
           'updateActiveOverviewSection_',
         ]);
         Object.assign(main, {
-          overviewMode_: true, activeOverviewSection_: 'localAgents',
+          overviewMode: true, activeOverviewSection_: 'localAgents',
           $: {switcher: {querySelector: (selector: string) =>
             selector === 'settings-dao-local-agent-page' ? page :
                 sections.find(section => selector === `#${section.id}`)}},

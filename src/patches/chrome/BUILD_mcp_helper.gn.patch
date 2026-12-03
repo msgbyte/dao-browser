@@ -1,8 +1,8 @@
 diff --git a/chrome/BUILD.gn b/chrome/BUILD.gn
-index de4c0ef37f..7f6ad86c31 100644
+index 07e6a81e0c7c..bda5ed07fcf8 100644
 --- a/chrome/BUILD.gn
 +++ b/chrome/BUILD.gn
-@@ -199,6 +199,8 @@
+@@ -205,6 +205,8 @@ if (!is_android && !is_mac) {
        ]
  
        deps += [
@@ -11,8 +11,8 @@ index de4c0ef37f..7f6ad86c31 100644
          ":chrome_dll",
          ":chrome_exe_version",
          ":copy_first_run",
-@@ -557,6 +557,8 @@ if (is_win) {
-       deps += [ ":chromium_updater_privileged_helper" ]
+@@ -579,6 +581,8 @@ if (is_win) {
+       bundle_deps += [ ":chromium_updater_privileged_helper" ]
      }
  
 +    deps += [ "//dao/browser/mcp:dao_mcp_helper_bundle_data" ]

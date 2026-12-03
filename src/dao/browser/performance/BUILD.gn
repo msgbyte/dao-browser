@@ -27,7 +27,10 @@ if (is_mac || is_win) {
       "//ui/views",
       "//ui/views:test_support",
     ]
-    data_deps = [ "//chrome:browser_tests_pak" ]
+    data_deps = [
+      "//chrome:browser_tests_pak",
+      "//ui/resources:ui_test_pak_data",
+    ]
     if (is_mac) {
       sources += [ "//dao/browser/ui/views/dao_test_init_mac.mm" ]
       data_deps += [ "//chrome", "//chrome:chrome_framework" ]

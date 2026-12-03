@@ -21,11 +21,11 @@
 Dao is **not a Chromium fork in the git sense**. The full Chromium tree lives in `engine/`
 (gitignored). What's version-controlled is a *thin overlay*:
 
-1. **`src/patches/*.patch`** (~166 files) — unified diffs against Chromium source, applied
+1. **`src/patches/**/*.patch`** — unified diffs against Chromium source, applied
    with `git apply` inside `engine/src`.
 2. **`src/dao/`** — Dao's own C++ / WebUI, copied verbatim into `engine/src/dao/`.
 3. **`scripts/chromium-rewrites.ts`** — mechanical `chrome://`→`dao://` rewrites applied at
-   import time to ~30 grd/html/json files that would otherwise be dozens of tiny patches.
+   import time to 79 files on M156 that would otherwise be dozens of tiny patches.
 4. **`branding/`** — logos + `BRANDING` manifest, copied into the theme dir at import time
    (NOT patched — see the CLAUDE.md warning about bare `npm run export`).
 
@@ -401,7 +401,7 @@ npm run start:debug                 # launch with stderr logging
 
 ## Anti-patterns (things that will cost you hours)
 
-- ❌ Bare `npm run export` → rewrites/corrupts all 166 patches + fabricates branding patches.
+- ❌ Bare `npm run export` → can rewrite unrelated patches and create patches for branding-managed files.
 - ❌ Running `autoninja`/`ninja`/`siso`/`gn gen` directly → Siso state corruption, full rebuild.
 - ❌ Editing `engine/` as a deliverable → lost on next import; always edit `src/patches` or `src/dao`.
 - ❌ Trusting "patch applied" as "feature works" → fuzzy hunks + silent flips are the #1 failure.

@@ -188,6 +188,24 @@ class DaoHomeExternalUIBrowserTest : public InProcessBrowserTest {
     draft_id_ = *staged.FindString("draft_id");
   }
 
+  void ReactivatePublishedHome(content::WebContents* home) {
+    auto* tabs = browser()->tab_strip_model();
+    const int index = tabs->GetIndexOfWebContents(home);
+    ASSERT_NE(TabStripModel::kNoTab, index);
+    tabs->ActivateTabAt(index);
+    ASSERT_EQ(home, tabs->GetActiveWebContents());
+    // Selection can precede native visibility and the project iframe's return.
+    auto project_frame = base::BindRepeating([](content::RenderFrameHost* frame) {
+      return frame->IsRenderFrameLive() &&
+             frame->GetLastCommittedURL().host() == "dao-home-app";
+    });
+    ASSERT_TRUE(base::test::RunUntil([&] {
+      return home->GetVisibility() != content::Visibility::HIDDEN &&
+             content::FrameMatchingPredicateOrNullptr(home->GetPrimaryPage(),
+                                                      project_frame);
+    })) << "The selected Home did not resume its published project";
+  }
+
   content::WebContents* PreviewContents() {
     content::WebContents* result = nullptr;
     GlobalBrowserCollection::GetInstance()->ForEach(
@@ -292,8 +310,7 @@ IN_PROC_BROWSER_TEST_F(DaoHomeExternalUIBrowserTest,
   ASSERT_NO_FATAL_FAILURE(capture_click());
   ASSERT_TRUE(AddTabAtIndex(-1, GURL("about:blank"), ui::PAGE_TRANSITION_TYPED));
   EXPECT_EQ(false, content::EvalJs(agent, "validateEdit()"));
-  browser()->tab_strip_model()->ActivateTabAt(
-      browser()->tab_strip_model()->GetIndexOfWebContents(home));
+  ASSERT_NO_FATAL_FAILURE(ReactivatePublishedHome(home));
   EXPECT_EQ(false, content::EvalJs(agent, "validateEdit()"));
   EXPECT_EQ("TOOL_CANCELLED", content::EvalJs(agent, "beginEdit(true)"));
   EXPECT_EQ("TOOL_CANCELLED", content::EvalJs(agent, "beginEdit()"));
@@ -1862,8 +1879,14 @@ IN_PROC_BROWSER_TEST_F(DaoHomeExternalUIBrowserTest,
       const start = ({id}) => bridge.startHomeConnector(revision, id, {}, true);
       const active = await Promise.all(connectors.slice(0, 8).map(start));
       const overflow = await start(connectors[8]);
-      return active.every(result => !!result.execution_id) &&
-          overflow.code === 'temporarily_unavailable';
+      if (!active.every(result => !!result.execution_id) ||
+          overflow.code !== 'temporarily_unavailable') {
+        throw new Error(JSON.stringify({
+          active: active.map(result => result.code || 'started'),
+          overflow: overflow.code || 'started',
+        }));
+      }
+      return true;
     })()
   )";
   ASSERT_EQ(true, content::EvalJs(contents, kStartEight));
@@ -1872,8 +1895,7 @@ IN_PROC_BROWSER_TEST_F(DaoHomeExternalUIBrowserTest,
   ASSERT_TRUE(
       AddTabAtIndex(-1, GURL("about:blank"), ui::PAGE_TRANSITION_TYPED));
   EXPECT_FALSE(ui->HasActiveRuntimeConnectorForTesting());
-  browser()->tab_strip_model()->ActivateTabAt(
-      browser()->tab_strip_model()->GetIndexOfWebContents(contents));
+  ASSERT_NO_FATAL_FAILURE(ReactivatePublishedHome(contents));
   ASSERT_EQ(true, content::EvalJs(contents, kStartEight));
   base::test::TestFuture<base::expected<void, HomeError>> revoked;
   service->RevokeConnector("first", revoked.GetCallback());
