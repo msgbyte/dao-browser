@@ -4,6 +4,8 @@
 
 ### [Unreleased] Unreleased
 
+- After deleting part of a web address in the command bar, pressing Enter now opens the address you kept instead of jumping to a longer suggested page on the same site.
+
 ### [1.0.149] - 2026-12-04
 
 - Updated the browser engine to Chromium 156.0.8078.129.

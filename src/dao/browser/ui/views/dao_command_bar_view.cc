@@ -1793,9 +1793,11 @@ void DaoCommandBarView::AddTypedInputSuggestion(const GURL& typed_url,
     typed_match = CreateExactSearchMatch(user_input_text_);
   }
 
-  // Keep a same-origin completion first and the exact address directly below.
+  // Keep a same-origin completion first and the exact address directly below,
+  // unless the user just deleted text or rejected suggested completion.
   bool keep_completion_first = false;
   if (typed_url.is_valid() && !experimental && !ArcStyleEnabled() &&
+      !suppress_ghost_for_current_query_ && !suggestion_rejected_ &&
       !displayed_rows_.empty() &&
       displayed_rows_.front().kind == SuggestionRow::Kind::kAutocomplete) {
     const auto& first = visible_matches_[displayed_rows_.front().index];
