@@ -137,6 +137,15 @@ function fireMoveTabToTopRequested(tabId: string) {
   }).cr.webUIListenerCallback('moveTabToTopRequested', tabId);
 }
 
+function fireTabMovedToTop(tabIds: string[], primaryTabId: string) {
+  (window as unknown as {
+    cr: {
+      webUIListenerCallback:
+          (event: string, tabIds: string[], primaryTabId: string) => void;
+    };
+  }).cr.webUIListenerCallback('tabMovedToTop', tabIds, primaryTabId);
+}
+
 function didSendNative(send: ReturnType<typeof vi.fn>, method: string): boolean {
   return send.mock.calls.some(call => call[0] === method);
 }
@@ -1353,6 +1362,58 @@ describe('dao-sidebar-app', () => {
         expect(send).toHaveBeenCalledWith('moveTab', [1, 0]);
         expect(send).toHaveBeenCalledWith(
             'saveFolders', [model.toJson(), expect.any(String)]);
+      });
+
+  it('syncs native tabMovedToTop for loose, split, and collapsed folder tabs without re-sending native edits',
+      async () => {
+        const {el, send} = await loadApp();
+        const app = el as SidebarAppInternals;
+        const folderTab1 = tab({tabId: 'f-1', index: 0});
+        const folderTab2 = tab({tabId: 'f-2', index: 1});
+        const loose = tab({tabId: 'loose-1', index: 2});
+        const splitA1 = tab({tabId: 'sa-1', index: 3, isInSplit: true});
+        const splitA2 = tab({tabId: 'sa-2', index: 4, isInSplit: true});
+        const splitB1 = tab({tabId: 'sb-1', index: 5, isInSplit: true});
+        const splitB2 = tab({tabId: 'sb-2', index: 6, isInSplit: true});
+        const allTabs = [
+          folderTab1, folderTab2, loose, splitA1, splitA2, splitB1, splitB2,
+        ];
+        const ref = (t: TabData) => ({
+          type: 'tab', tabId: t.tabId, url: t.url, title: t.title,
+        });
+        const model = installFolderModel(app, JSON.stringify({
+          version: 1,
+          items: [
+            {
+              type: 'folder', id: 'work', name: 'Work', collapsed: true,
+              children: [ref(folderTab1), ref(folderTab2)],
+            },
+            ref(loose), ref(splitA1), ref(splitA2), ref(splitB1), ref(splitB2),
+          ],
+        }));
+        app.unpinnedTabs_ = allTabs;
+        send.mockClear();
+
+        // Moving only the second split group keeps adjacent split groups separate.
+        fireTabMovedToTop(['sb-1', 'sb-2'], 'sb-2');
+        expect(model.getOrderedItems().map(item =>
+          item.type === 'tab' ? item.tabId : item.id))
+            .toEqual(['sb-1', 'sb-2', 'work', 'loose-1', 'sa-1', 'sa-2']);
+        expect(app.autoScrollTabId_).toBe('sb-2');
+        expect(app.autoScrollToken_).toBe(1);
+        expect(didSendNative(send, 'moveTab')).toBe(false);
+        expect(didSendNative(send, 'saveFolders')).toBe(false);
+
+        // Moving a tab inside a collapsed folder keeps membership, moves it to
+        // child index 0, and expands the folder.
+        fireTabMovedToTop(['f-2'], 'f-2');
+        const work = model.getFolders()[0]!;
+        expect(work.collapsed).toBe(false);
+        expect(work.children.map(child => child.tabId)).toEqual(['f-2', 'f-1']);
+        expect(app.autoScrollTabId_).toBe('f-2');
+        expect(app.autoScrollToken_).toBe(2);
+        expect(didSendNative(send, 'moveTab')).toBe(false);
+        expect(didSendNative(send, 'saveFolders')).toBe(false);
       });
 
   it('starts folder rename when native folder menu selects rename',

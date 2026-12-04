@@ -4451,6 +4451,7 @@ IN_PROC_BROWSER_TEST_F(DaoCommandBarBrowserTest,
   auto* target = tabs->GetActiveWebContents();
   ASSERT_TRUE(AddTabAtIndexToBrowser(browser(), 0, GURL("about:blank"),
                                      ui::PAGE_TRANSITION_TYPED));
+  auto* origin = tabs->GetActiveWebContents();
   const int tab_count = tabs->count();
   auto* bar = GetBrowserView(browser())->dao_command_bar();
   bar->ShowForNewTab();
@@ -4462,9 +4463,11 @@ IN_PROC_BROWSER_TEST_F(DaoCommandBarBrowserTest,
   ASSERT_TRUE(base::test::RunUntil([&] { return field->HasFocus(); }));
   SendDialogKey(bar->GetWidget(), ui::VKEY_RETURN);
   EXPECT_EQ(target, tabs->GetActiveWebContents());
+  EXPECT_EQ(0, tabs->GetIndexOfWebContents(target));
   EXPECT_EQ(tab_count, tabs->count());
 
-  tabs->ActivateTabAt(0);
+  tabs->MoveWebContentsAt(tabs->GetIndexOfWebContents(target), 1, false);
+  tabs->ActivateTabAt(tabs->GetIndexOfWebContents(origin));
   const std::u16string title = target->GetTitle();
   ASSERT_FALSE(title.empty());
   bar->ShowForNewTab();
@@ -4475,6 +4478,7 @@ IN_PROC_BROWSER_TEST_F(DaoCommandBarBrowserTest,
   }));
   SendDialogKey(bar->GetWidget(), ui::VKEY_RETURN);
   EXPECT_EQ(target, tabs->GetActiveWebContents());
+  EXPECT_EQ(0, tabs->GetIndexOfWebContents(target));
   EXPECT_EQ(tab_count, tabs->count());
 
   prefs->SetString(kStrategyPref, "default");
@@ -5242,7 +5246,9 @@ IN_PROC_BROWSER_TEST_F(DaoCommandBarBrowserTest,
   tab_strip->ActivateTabAt(0);
   auto* command_bar = GetBrowserView(test_browser)->dao_command_bar();
   ASSERT_NE(nullptr, command_bar);
-  command_bar->ShowForNewTab();
+  // Cmd+L switches to a moved open tab in its destination window without
+  // pulling it back into the initiating window.
+  command_bar->Show();
   command_bar->SetUserInputAndInlineAutocompletionForTesting(uuid, u"");
   AutocompleteMatch match(nullptr, 1000, false, AutocompleteMatchType::kOpenTab);
   match.contents = base::UTF8ToUTF16(target_url.spec());
@@ -5263,6 +5269,301 @@ IN_PROC_BROWSER_TEST_F(DaoCommandBarBrowserTest,
   EXPECT_EQ(target_url, target->GetLastCommittedURL());
   EXPECT_EQ(1, tab_strip->count());
   EXPECT_EQ(destination_count + 1, destination_model->count());
+}
+
+IN_PROC_BROWSER_TEST_F(DaoCommandBarBrowserTest,
+                       NewTabSwitchMovesLooseTabToTopAndPreservesCmdLOrder) {
+  ASSERT_TRUE(embedded_test_server()->Start());
+  const GURL pinned_url = embedded_test_server()->GetURL("/title1.html");
+  const GURL middle_url = embedded_test_server()->GetURL("/title2.html");
+  const GURL target_url = embedded_test_server()->GetURL("/title3.html");
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), pinned_url));
+  auto* model = browser()->tab_strip_model();
+  model->SetTabPinned(0, true);
+  ASSERT_TRUE(AddTabAtIndexToBrowser(browser(), 1, middle_url,
+                                     ui::PAGE_TRANSITION_TYPED));
+  ASSERT_TRUE(AddTabAtIndexToBrowser(browser(), 2, target_url,
+                                     ui::PAGE_TRANSITION_TYPED));
+  auto* middle = model->GetWebContentsAt(1);
+  auto* target = model->GetWebContentsAt(2);
+
+  auto* bar = GetBrowserView(browser())->dao_command_bar();
+  ASSERT_NE(nullptr, bar);
+
+  AutocompleteMatch open_match(nullptr, 1000, false,
+                               AutocompleteMatchType::kOpenTab);
+  open_match.allowed_to_be_default_match = true;
+  open_match.contents = open_match.fill_into_edit =
+      base::UTF8ToUTF16(target_url.spec());
+  open_match.description = target->GetTitle();
+  open_match.destination_url = target_url;
+  open_match.has_tab_match = true;
+
+  // Cmd+L switches to the tab without changing its order.
+  model->ActivateTabAt(model->GetIndexOfWebContents(middle));
+  bar->Show();
+  bar->SetUserInputAndInlineAutocompletionForTesting(u"title3", u"");
+  bar->SetAutocompleteMatchesForTesting({open_match}, true);
+  SendDialogKey(bar->GetWidget(), ui::VKEY_RETURN);
+  EXPECT_EQ(target, model->GetActiveWebContents());
+  EXPECT_EQ(2, model->GetIndexOfWebContents(target));
+
+  // Cmd+T with a kOpenTab match moves the loose tab right below pinned tabs.
+  model->ActivateTabAt(model->GetIndexOfWebContents(middle));
+  bar->ShowForNewTab();
+  bar->SetUserInputAndInlineAutocompletionForTesting(u"title3", u"");
+  bar->SetAutocompleteMatchesForTesting({open_match}, true);
+  SendDialogKey(bar->GetWidget(), ui::VKEY_RETURN);
+  EXPECT_EQ(target, model->GetActiveWebContents());
+  EXPECT_EQ(1, model->GetIndexOfWebContents(target));
+  EXPECT_TRUE(model->IsTabPinned(0));
+  EXPECT_EQ(3, model->count());
+
+  // Cmd+T with a history/bookmark has_tab_match row also moves the tab to top.
+  model->MoveWebContentsAt(1, 2, false);
+  model->ActivateTabAt(model->GetIndexOfWebContents(middle));
+  AutocompleteMatch history_tab_match(nullptr, 1000, false,
+                                      AutocompleteMatchType::kHistoryUrl);
+  history_tab_match.allowed_to_be_default_match = true;
+  history_tab_match.contents = history_tab_match.fill_into_edit =
+      base::UTF8ToUTF16(target_url.spec());
+  history_tab_match.destination_url = target_url;
+  history_tab_match.has_tab_match = true;
+  bar->ShowForNewTab();
+  bar->SetUserInputAndInlineAutocompletionForTesting(u"title3", u"");
+  bar->SetAutocompleteMatchesForTesting({history_tab_match}, true);
+  SendDialogKey(bar->GetWidget(), ui::VKEY_RETURN);
+  EXPECT_EQ(target, model->GetActiveWebContents());
+  EXPECT_EQ(1, model->GetIndexOfWebContents(target));
+  EXPECT_EQ(3, model->count());
+}
+
+IN_PROC_BROWSER_TEST_F(DaoCommandBarBrowserTest,
+                       NewTabSwitchMigratesCrossWindowTabToCurrentWindowTop) {
+  ASSERT_TRUE(embedded_test_server()->Start());
+  const GURL url_a = embedded_test_server()->GetURL("/title1.html");
+  const GURL url_b = embedded_test_server()->GetURL("/title2.html");
+  const GURL pinned_url = embedded_test_server()->GetURL("/title3.html");
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), url_a));
+  auto* second_browser = CreateBrowser(browser()->GetProfile());
+  ASSERT_NE(nullptr, second_browser);
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(second_browser, url_b));
+  ASSERT_TRUE(AddTabAtIndexToBrowser(second_browser, 1, pinned_url,
+                                     ui::PAGE_TRANSITION_TYPED));
+  auto* first_model = browser()->tab_strip_model();
+  auto* second_model = second_browser->tab_strip_model();
+  second_model->SetTabPinned(1, true);
+  auto* loose_target = second_model->GetWebContentsAt(1);
+  auto* pinned_target = second_model->GetWebContentsAt(0);
+  ASSERT_FALSE(second_model->IsTabPinned(1));
+  ASSERT_TRUE(second_model->IsTabPinned(0));
+  ASSERT_EQ(url_b, loose_target->GetLastCommittedURL());
+  ASSERT_EQ(pinned_url, pinned_target->GetLastCommittedURL());
+  browser()->GetWindow()->Activate();
+  base::RunLoop().RunUntilIdle();
+
+  auto* bar = GetBrowserView(browser())->dao_command_bar();
+  ASSERT_NE(nullptr, bar);
+
+  // Loose tab from another window migrates to the top of the current window.
+  AutocompleteMatch loose_match(nullptr, 1000, false,
+                                AutocompleteMatchType::kOpenTab);
+  loose_match.allowed_to_be_default_match = true;
+  loose_match.contents = loose_match.fill_into_edit =
+      base::UTF8ToUTF16(url_b.spec());
+  loose_match.description = loose_target->GetTitle();
+  loose_match.destination_url = url_b;
+  loose_match.has_tab_match = true;
+  bar->ShowForNewTab();
+  bar->SetUserInputAndInlineAutocompletionForTesting(u"title2", u"");
+  bar->SetAutocompleteMatchesForTesting({loose_match}, true);
+  SendDialogKey(bar->GetWidget(), ui::VKEY_RETURN);
+  EXPECT_EQ(loose_target, first_model->GetActiveWebContents());
+  EXPECT_EQ(0, first_model->GetIndexOfWebContents(loose_target));
+  EXPECT_EQ(2, first_model->count());
+  EXPECT_EQ(1, second_model->count());
+
+  // Pinned tab from another window migrates while staying pinned.
+  AutocompleteMatch pinned_match(nullptr, 1000, false,
+                                 AutocompleteMatchType::kOpenTab);
+  pinned_match.allowed_to_be_default_match = true;
+  pinned_match.contents = pinned_match.fill_into_edit =
+      base::UTF8ToUTF16(pinned_url.spec());
+  pinned_match.description = pinned_target->GetTitle();
+  pinned_match.destination_url = pinned_url;
+  pinned_match.has_tab_match = true;
+  bar->ShowForNewTab();
+  bar->SetUserInputAndInlineAutocompletionForTesting(u"title3", u"");
+  bar->SetAutocompleteMatchesForTesting({pinned_match}, true);
+  SendDialogKey(bar->GetWidget(), ui::VKEY_RETURN);
+  EXPECT_EQ(pinned_target, first_model->GetActiveWebContents());
+  const int moved_pinned_index =
+      first_model->GetIndexOfWebContents(pinned_target);
+  ASSERT_NE(TabStripModel::kNoTab, moved_pinned_index);
+  EXPECT_TRUE(first_model->IsTabPinned(moved_pinned_index));
+  EXPECT_EQ(3, first_model->count());
+}
+
+IN_PROC_BROWSER_TEST_F(
+    DaoCommandBarBrowserTest,
+    NewTabSwitchMovesFolderTabToTopOfFolderWithoutChangingMembership) {
+  base::ScopedAllowBlockingForTesting allow_blocking;
+  ASSERT_TRUE(embedded_test_server()->Start());
+  const GURL loose_url = embedded_test_server()->GetURL("/title1.html");
+  const GURL folder_url_1 = embedded_test_server()->GetURL("/title2.html");
+  const GURL folder_url_2 = embedded_test_server()->GetURL("/title3.html");
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), loose_url));
+  ASSERT_TRUE(AddTabAtIndexToBrowser(browser(), 1, folder_url_1,
+                                     ui::PAGE_TRANSITION_TYPED));
+  ASSERT_TRUE(AddTabAtIndexToBrowser(browser(), 2, folder_url_2,
+                                     ui::PAGE_TRANSITION_TYPED));
+  auto* model = browser()->tab_strip_model();
+  auto* first_folder_tab = model->GetWebContentsAt(1);
+  auto* second_folder_tab = model->GetWebContentsAt(2);
+  const std::string first_id = GetOrCreateSidebarTabId(first_folder_tab);
+  const std::string second_id = GetOrCreateSidebarTabId(second_folder_tab);
+  const std::string initial_json =
+      R"({"version":1,"items":[{"type":"folder","id":"work","name":"Work","collapsed":true,"children":[{"type":"tab","tabId":")" +
+      first_id + R"(","url":")" + folder_url_1.spec() +
+      R"(","title":"One"},{"type":"tab","tabId":")" + second_id +
+      R"(","url":")" + folder_url_2.spec() + R"(","title":"Two"}]}]})";
+  ASSERT_TRUE(DaoSidebarUIHandler::UpdateFolderData(browser()->GetProfile(), "",
+                                                    initial_json));
+
+  model->ActivateTabAt(0);
+  auto* bar = GetBrowserView(browser())->dao_command_bar();
+  ASSERT_NE(nullptr, bar);
+  AutocompleteMatch match(nullptr, 1000, false, AutocompleteMatchType::kOpenTab);
+  match.allowed_to_be_default_match = true;
+  match.contents = match.fill_into_edit =
+      base::UTF8ToUTF16(folder_url_2.spec());
+  match.description = second_folder_tab->GetTitle();
+  match.destination_url = folder_url_2;
+  match.has_tab_match = true;
+  bar->ShowForNewTab();
+  bar->SetUserInputAndInlineAutocompletionForTesting(u"title3", u"");
+  bar->SetAutocompleteMatchesForTesting({match}, true);
+  SendDialogKey(bar->GetWidget(), ui::VKEY_RETURN);
+
+  EXPECT_EQ(second_folder_tab, model->GetActiveWebContents());
+  // Folder tab keeps its TabStripModel position while reordering in its folder.
+  EXPECT_EQ(2, model->GetIndexOfWebContents(second_folder_tab));
+  DaoSidebarUIHandler::WaitForFolderFileTasksForTesting();
+  auto saved = DaoSidebarUIHandler::ReadFolderData(browser()->GetProfile());
+  ASSERT_TRUE(saved);
+  auto data = base::JSONReader::ReadDict(*saved, base::JSON_PARSE_RFC);
+  ASSERT_TRUE(data);
+  const auto* items = data->FindList("items");
+  ASSERT_EQ(1u, items->size());
+  const auto& work = (*items)[0].GetDict();
+  EXPECT_EQ("work", *work.FindString("id"));
+  EXPECT_EQ(false, work.FindBool("collapsed"));
+  const auto& children = *work.FindList("children");
+  ASSERT_EQ(2u, children.size());
+  EXPECT_EQ(second_id, *children[0].GetDict().FindString("tabId"));
+  EXPECT_EQ(first_id, *children[1].GetDict().FindString("tabId"));
+}
+
+IN_PROC_BROWSER_TEST_F(DaoCommandBarBrowserTest,
+                       NewTabSwitchMigratesCrossWindowFolderTabPreservingFolder) {
+  base::ScopedAllowBlockingForTesting allow_blocking;
+  ASSERT_TRUE(embedded_test_server()->Start());
+  const GURL local_url = embedded_test_server()->GetURL("/title1.html");
+  const GURL folder_url_1 = embedded_test_server()->GetURL("/title2.html");
+  const GURL folder_url_2 = embedded_test_server()->GetURL("/title3.html");
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), local_url));
+
+  auto* second_browser = CreateBrowser(browser()->GetProfile());
+  ASSERT_NE(nullptr, second_browser);
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(second_browser, folder_url_1));
+  ASSERT_TRUE(AddTabAtIndexToBrowser(second_browser, 1, folder_url_2,
+                                     ui::PAGE_TRANSITION_TYPED));
+  auto* first_model = browser()->tab_strip_model();
+  auto* second_model = second_browser->tab_strip_model();
+  auto* first_folder_tab = second_model->GetWebContentsAt(0);
+  auto* second_folder_tab = second_model->GetWebContentsAt(1);
+  const std::string first_id = GetOrCreateSidebarTabId(first_folder_tab);
+  const std::string second_id = GetOrCreateSidebarTabId(second_folder_tab);
+  const std::string initial_json =
+      R"({"version":1,"items":[{"type":"folder","id":"work","name":"Work","collapsed":true,"children":[{"type":"tab","tabId":")" +
+      first_id + R"(","url":")" + folder_url_1.spec() +
+      R"(","title":"One"},{"type":"tab","tabId":")" + second_id +
+      R"(","url":")" + folder_url_2.spec() + R"(","title":"Two"}]}]})";
+  ASSERT_TRUE(DaoSidebarUIHandler::UpdateFolderData(browser()->GetProfile(), "",
+                                                    initial_json));
+  browser()->GetWindow()->Activate();
+  base::RunLoop().RunUntilIdle();
+
+  auto* bar = GetBrowserView(browser())->dao_command_bar();
+  ASSERT_NE(nullptr, bar);
+  AutocompleteMatch match(nullptr, 1000, false, AutocompleteMatchType::kOpenTab);
+  match.allowed_to_be_default_match = true;
+  match.contents = match.fill_into_edit =
+      base::UTF8ToUTF16(folder_url_2.spec());
+  match.description = second_folder_tab->GetTitle();
+  match.destination_url = folder_url_2;
+  match.has_tab_match = true;
+  bar->ShowForNewTab();
+  bar->SetUserInputAndInlineAutocompletionForTesting(u"title3", u"");
+  bar->SetAutocompleteMatchesForTesting({match}, true);
+  SendDialogKey(bar->GetWidget(), ui::VKEY_RETURN);
+
+  EXPECT_EQ(second_folder_tab, first_model->GetActiveWebContents());
+  EXPECT_EQ(2, first_model->count());
+  EXPECT_EQ(1, second_model->count());
+  DaoSidebarUIHandler::WaitForFolderFileTasksForTesting();
+  auto saved = DaoSidebarUIHandler::ReadFolderData(browser()->GetProfile());
+  ASSERT_TRUE(saved);
+  auto data = base::JSONReader::ReadDict(*saved, base::JSON_PARSE_RFC);
+  ASSERT_TRUE(data);
+  const auto* items = data->FindList("items");
+  ASSERT_EQ(1u, items->size());
+  const auto& work = (*items)[0].GetDict();
+  EXPECT_EQ("work", *work.FindString("id"));
+  EXPECT_EQ(false, work.FindBool("collapsed"));
+  const auto& children = *work.FindList("children");
+  ASSERT_EQ(2u, children.size());
+  EXPECT_EQ(second_id, *children[0].GetDict().FindString("tabId"));
+  EXPECT_EQ(first_id, *children[1].GetDict().FindString("tabId"));
+}
+
+IN_PROC_BROWSER_TEST_F(DaoCommandBarBrowserTest,
+                       NewTabSwitchMovesSplitGroupTogetherToTop) {
+  ASSERT_TRUE(embedded_test_server()->Start());
+  const GURL loose_url = embedded_test_server()->GetURL("/title1.html");
+  const GURL split_url_1 = embedded_test_server()->GetURL("/title2.html");
+  const GURL split_url_2 = embedded_test_server()->GetURL("/title3.html");
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), loose_url));
+  ASSERT_TRUE(AddTabAtIndexToBrowser(browser(), 1, split_url_1,
+                                     ui::PAGE_TRANSITION_TYPED));
+  ASSERT_TRUE(AddTabAtIndexToBrowser(browser(), 2, split_url_2,
+                                     ui::PAGE_TRANSITION_TYPED));
+  auto* model = browser()->tab_strip_model();
+  auto* split_first = model->GetWebContentsAt(1);
+  auto* split_second = model->GetWebContentsAt(2);
+  auto* split_view = GetBrowserView(browser())->dao_split_view();
+  ASSERT_NE(nullptr, split_view);
+  model->ActivateTabAt(1);
+  ASSERT_TRUE(split_view->SplitPane(split_first, SplitDirection::kHorizontal,
+                                    false, split_second));
+  model->ActivateTabAt(0);
+
+  auto* bar = GetBrowserView(browser())->dao_command_bar();
+  ASSERT_NE(nullptr, bar);
+  AutocompleteMatch match(nullptr, 1000, false, AutocompleteMatchType::kOpenTab);
+  match.allowed_to_be_default_match = true;
+  match.contents = match.fill_into_edit = base::UTF8ToUTF16(split_url_2.spec());
+  match.description = split_second->GetTitle();
+  match.destination_url = split_url_2;
+  match.has_tab_match = true;
+  bar->ShowForNewTab();
+  bar->SetUserInputAndInlineAutocompletionForTesting(u"title3", u"");
+  bar->SetAutocompleteMatchesForTesting({match}, true);
+  SendDialogKey(bar->GetWidget(), ui::VKEY_RETURN);
+
+  EXPECT_EQ(split_second, model->GetActiveWebContents());
+  EXPECT_EQ(0, model->GetIndexOfWebContents(split_first));
+  EXPECT_EQ(1, model->GetIndexOfWebContents(split_second));
 }
 
 IN_PROC_BROWSER_TEST_F(DaoCommandBarBrowserTest,
@@ -7535,6 +7836,7 @@ IN_PROC_BROWSER_TEST_F(DaoCommandBarBrowserTest,
   ASSERT_TRUE(AddTabAtIndexToBrowser(browser(), 1, target_url,
                                     ui::PAGE_TRANSITION_TYPED));
   auto* model = browser()->tab_strip_model();
+  auto* origin = model->GetWebContentsAt(0);
   auto* target = model->GetWebContentsAt(1);
   auto* bar = GetBrowserView(browser())->dao_command_bar();
   auto* field = FindDescendantViewOfClass<views::Textfield>(bar);
@@ -7544,7 +7846,10 @@ IN_PROC_BROWSER_TEST_F(DaoCommandBarBrowserTest,
 
   for (bool explicit_selection : {false, true}) {
     SCOPED_TRACE(explicit_selection);
-    model->ActivateTabAt(0);
+    if (model->GetIndexOfWebContents(target) != 1) {
+      model->MoveWebContentsAt(model->GetIndexOfWebContents(target), 1, false);
+    }
+    model->ActivateTabAt(model->GetIndexOfWebContents(origin));
     bar->ShowForNewTab();
     bar->SetUserInputAndInlineAutocompletionForTesting(typed, u"");
     AutocompleteMatch match(nullptr, 1000, false, AutocompleteMatchType::kOpenTab);
@@ -7571,6 +7876,7 @@ IN_PROC_BROWSER_TEST_F(DaoCommandBarBrowserTest,
     SendDialogKey(bar->GetWidget(), ui::VKEY_RETURN);
     EXPECT_FALSE(bar->GetVisible());
     EXPECT_EQ(target, model->GetActiveWebContents());
+    EXPECT_EQ(0, model->GetIndexOfWebContents(target));
     EXPECT_EQ(2, model->count());
   }
 }
