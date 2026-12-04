@@ -5,6 +5,7 @@
 ### [Unreleased] Unreleased
 
 - After deleting part of a web address in the command bar, pressing Enter now opens the address you kept instead of jumping to a longer suggested page on the same site.
+- Long AI task names and full status or help instructions now wrap across multiple lines in the AI task window and expanded sidebar cards instead of cutting off after a single line.
 
 ### [1.0.149] - 2026-12-04
 

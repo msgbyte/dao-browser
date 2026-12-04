@@ -203,6 +203,34 @@ export class DaoAgentSpacesElement extends CrLitElement {
         box-shadow: 0 0 0 1px var(--separator);
       }
 
+      .space.expanded .row {
+        align-items: flex-start;
+        padding-top: 7px;
+        padding-bottom: 8px;
+      }
+
+      .space.expanded .row .state-icon {
+        margin-top: 1px;
+      }
+
+      .space.expanded .row .name-line {
+        align-items: flex-start;
+      }
+
+      .space.expanded .row .name {
+        min-width: 0;
+        line-height: 18px;
+        white-space: normal;
+        overflow: visible;
+        text-overflow: clip;
+        overflow-wrap: anywhere;
+      }
+
+      .space.expanded .row .tab-count,
+      .space.expanded .row .chevron {
+        margin-top: 2px;
+      }
+
       .row {
         display: flex;
         align-items: center;
@@ -314,11 +342,22 @@ export class DaoAgentSpacesElement extends CrLitElement {
         color: var(--space-attention);
       }
 
+      .row .detail.attention {
+        margin-top: 2px;
+        line-height: 15px;
+        white-space: normal;
+        display: -webkit-box;
+        -webkit-box-orient: vertical;
+        -webkit-line-clamp: 3;
+        overflow-wrap: anywhere;
+      }
+
       .detail.result {
         white-space: normal;
         display: -webkit-box;
         -webkit-box-orient: vertical;
         -webkit-line-clamp: 2;
+        overflow-wrap: anywhere;
       }
 
       .resolve {
@@ -477,10 +516,12 @@ export class DaoAgentSpacesElement extends CrLitElement {
         font-weight: 600;
         line-height: 17px;
         color: var(--text-primary);
-        display: -webkit-box;
-        -webkit-box-orient: vertical;
-        -webkit-line-clamp: 2;
-        overflow: hidden;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+        overflow-x: hidden;
+        overflow-y: auto;
+        max-height: 24vh;
+        user-select: text;
       }
 
       .now-text.attention {
@@ -660,11 +701,30 @@ export class DaoAgentSpacesElement extends CrLitElement {
 
       .bar .name {
         margin-top: 4px;
+        line-height: 18px;
+        white-space: normal;
+        overflow: visible;
+        text-overflow: clip;
+        overflow-wrap: anywhere;
+        user-select: text;
+      }
+
+      .bar .detail {
+        margin-top: 4px;
+        line-height: 16px;
+        white-space: pre-wrap;
+        overflow-x: hidden;
+        overflow-y: auto;
+        max-height: 40vh;
+        text-overflow: clip;
+        overflow-wrap: anywhere;
+        user-select: text;
       }
 
       .bar .hint {
         margin-top: 4px;
         font-size: 11px;
+        line-height: 15px;
         color: var(--text-secondary);
       }
 
@@ -1247,9 +1307,8 @@ export class DaoAgentSpacesElement extends CrLitElement {
           ${this.renderIcon_('bot')}${str('daoAgentSpaceTaskWindowLabel')}
         </div>
         <div class="name">${space.name}</div>
-        <div class="detail ${controlling ? 'attention' : ''}">
-          ${this.stateLabel_(space)}
-        </div>
+        <div class="detail ${controlling ? 'attention' : ''}">${
+            this.stateLabel_(space)}</div>
         <div class="hint">
           ${str(controlling ? 'daoAgentSpaceTaskWindowUserHint' :
                               'daoAgentSpaceTaskWindowAgentHint')}
