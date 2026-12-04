@@ -155,6 +155,7 @@ class DaoCommandBarView : public views::View,
   void Navigate(const AutocompleteMatch* match);
   void SwitchToOpenTab(const AutocompleteMatch& match);
   tabs::TabHandle FindOpenTabTarget(const AutocompleteMatch& match) const;
+  tabs::TabHandle FindOpenTabTargetByUrl(const GURL& url) const;
   // Feeds the accepted input -> match association into the shortcuts
   // database so ShortcutsProvider ranks this destination higher for the
   // same prefix next time (mirrors ChromeOmniboxClient's behavior).

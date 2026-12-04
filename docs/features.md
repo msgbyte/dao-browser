@@ -514,6 +514,15 @@ for measured overhead and the unvalidated 5 MiB memory target.
     distinguishing full URLs including fragments and same-URL tabs with different
     titles. Moving a target to another window preserves the destination;
     closing it or navigating it elsewhere makes the stale action a no-op.
+    When switching from Cmd+T (new-tab mode, including the sidebar New Tab
+    button), Dao moves the matched tab to the top of the current window before
+    activating it — moving loose tabs (and loose split-group siblings together
+    in their existing order) to the top of the unpinned list, keeping pinned
+    tabs pinned, keeping folder-bound tabs in their folder while moving them to
+    the top of that folder and expanding it, and migrating tabs from another
+    normal same-profile window into the current window while persisting saved
+    sidebar order. Switching from Cmd+L preserves tab order and window
+    ownership.
     Previously accepted tab suggestions that reappear from shortcut history
     behave as URL suggestions: clicking or pressing Enter opens the address
     when the original tab is no longer available.

@@ -129,6 +129,10 @@ void DaoFolderSettingsHandler::HandleEditCategory(const base::ListValue& args) {
              base::WeakPtr<Profile> profile, std::string callback_id,
              std::optional<std::string> contents) {
             const bool saved = contents.has_value();
+            if (saved && profile) {
+              DaoSidebarUIHandler::UpdateFolderTabIdsCache(profile.get(),
+                                                           *contents);
+            }
             if (self) {
               self->OnFoldersLoaded(callback_id, false, std::move(contents));
             }

@@ -66,6 +66,7 @@
 #include "components/sessions/content/content_platform_specific_tab_data.h"
 #include "components/sessions/content/session_tab_helper.h"
 #include "components/sessions/core/tab_restore_types.h"
+#include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/download_item_utils.h"
 #include "content/public/browser/download_manager.h"
 #include "content/public/browser/media_player_id.h"
@@ -381,6 +382,34 @@ PrivateFolderData& GetPrivateFolderData(Profile* profile) {
     profile->SetUserData(&kPrivateFolderDataKey, std::move(owned));
   }
   return *data;
+}
+
+const char kProfileFolderCacheKey = 0;
+
+struct ProfileFolderCache : base::SupportsUserData::Data {
+  std::string json;
+  std::set<std::string> folder_tab_ids;
+  uint64_t generation = 0;
+};
+
+ProfileFolderCache& GetProfileFolderCache(Profile* profile) {
+  auto* data = static_cast<ProfileFolderCache*>(
+      profile->GetUserData(&kProfileFolderCacheKey));
+  if (!data) {
+    auto owned = std::make_unique<ProfileFolderCache>();
+    data = owned.get();
+    profile->SetUserData(&kProfileFolderCacheKey, std::move(owned));
+  }
+  return *data;
+}
+
+bool IsTabInCachedFolder(Profile* profile, const std::string& tab_id) {
+  if (!profile || tab_id.empty()) {
+    return false;
+  }
+  auto* data = static_cast<ProfileFolderCache*>(
+      profile->GetUserData(&kProfileFolderCacheKey));
+  return data && data->folder_tab_ids.contains(tab_id);
 }
 
 struct PinnedItemsProfileState {
@@ -880,6 +909,22 @@ void DaoSidebarUIHandler::NotifyFolderDataChanged(Profile* profile) {
 }
 
 // static
+void DaoSidebarUIHandler::UpdateFolderTabIdsCache(Profile* profile,
+                                                  const std::string& json) {
+  if (!profile) {
+    return;
+  }
+  auto ids = ExtractFolderTabIds(json);
+  if (!ids) {
+    return;
+  }
+  auto& cache = GetProfileFolderCache(profile);
+  cache.json = json;
+  cache.folder_tab_ids = std::move(*ids);
+  ++cache.generation;
+}
+
+// static
 std::optional<std::string> DaoSidebarUIHandler::ReadFolderData(Profile* profile) {
   if (profile->IsOffTheRecord()) {
     return GetPrivateFolderData(profile).json;
@@ -898,10 +943,215 @@ bool DaoSidebarUIHandler::UpdateFolderData(Profile* profile,
       return false;
     }
     data.json = std::move(*merged);
+    UpdateFolderTabIdsCache(profile, data.json);
     return true;
   }
-  return UpdateFolderFile(profile->GetPath().AppendASCII("dao_folders.json"),
-                          base_json, json);
+  const base::FilePath path =
+      profile->GetPath().AppendASCII("dao_folders.json");
+  auto saved = UpdateFolderFileReturningJson(path, base_json, json);
+  if (!saved) {
+    return false;
+  }
+  UpdateFolderTabIdsCache(profile, *saved);
+  return true;
+}
+
+// static
+bool DaoSidebarUIHandler::MoveOpenTabToTopAndActivate(
+    BrowserWindowInterface* target_browser,
+    tabs::TabInterface* tab) {
+  if (!target_browser || !tab || target_browser->IsDeleteScheduled()) {
+    return false;
+  }
+  content::WebContents* contents = tab->GetContents();
+  BrowserWindowInterface* source_browser = tab->GetBrowserWindowInterface();
+  if (!contents || !source_browser || source_browser->IsDeleteScheduled() ||
+      source_browser->GetProfile() != target_browser->GetProfile()) {
+    return false;
+  }
+  TabStripModel* source_model = source_browser->GetTabStripModel();
+  const int source_index = source_model->GetIndexOfTab(tab);
+  if (source_index == TabStripModel::kNoTab) {
+    return false;
+  }
+
+  const bool is_pinned = source_model->IsTabPinned(source_index);
+  auto is_normal_user_window = [](BrowserWindowInterface* window) {
+    return window->GetType() == BrowserWindowInterface::TYPE_NORMAL &&
+           !DaoAgentSpaceService::IsAgentSpaceBrowser(window);
+  };
+  BrowserWindowInterface* active_browser = source_browser;
+  if (source_browser != target_browser) {
+    if (!is_normal_user_window(source_browser) ||
+        !is_normal_user_window(target_browser)) {
+      // Do not pull tabs out of popups, apps, or Agent Space windows.
+      source_model->ActivateTabAt(source_index);
+      if (source_browser->GetWindow()) {
+        source_browser->GetWindow()->Activate();
+      }
+      contents->Focus();
+      return true;
+    }
+    // Ensure the tab keeps its stable sidebar identity across window transfer.
+    GetOrCreateSidebarTabId(contents);
+    chrome::MoveTabsToExistingWindow(source_browser, target_browser,
+                                     {source_index});
+    // `source_browser` may be closed now if this was its last tab.
+    active_browser = target_browser;
+  }
+
+  TabStripModel* active_model = active_browser->GetTabStripModel();
+  const int current_index = active_model->GetIndexOfWebContents(contents);
+  if (current_index == TabStripModel::kNoTab) {
+    return false;
+  }
+
+  if (is_pinned || active_model->IsTabPinned(current_index)) {
+    int pinned_index = current_index;
+    if (is_pinned && !active_model->IsTabPinned(pinned_index)) {
+      active_model->SetTabPinned(pinned_index, true);
+      pinned_index = active_model->GetIndexOfWebContents(contents);
+    }
+    if (pinned_index != TabStripModel::kNoTab) {
+      active_model->ActivateTabAt(pinned_index);
+    }
+    if (active_browser->GetWindow()) {
+      active_browser->GetWindow()->Activate();
+    }
+    contents->Focus();
+    return true;
+  }
+
+  Profile* profile = active_browser->GetProfile();
+  const std::string primary_tab_id = GetOrCreateSidebarTabId(contents);
+  const bool in_folder = IsTabInCachedFolder(profile, primary_tab_id);
+
+  std::vector<content::WebContents*> tabs_to_move;
+  if (in_folder) {
+    tabs_to_move.push_back(contents);
+  } else {
+    // Keep loose split-group siblings together in their existing order.
+    BrowserView* browser_view =
+        BrowserView::GetBrowserViewForBrowser(active_browser);
+    DaoSplitView* split =
+        browser_view ? browser_view->dao_split_view() : nullptr;
+    if (split) {
+      for (const auto& summary : split->GetSplitGroupSummaries()) {
+        if (std::ranges::find(summary.contents, contents) ==
+            summary.contents.end()) {
+          continue;
+        }
+        std::vector<std::pair<int, content::WebContents*>> indexed;
+        for (content::WebContents* member : summary.contents) {
+          const int member_index = active_model->GetIndexOfWebContents(member);
+          if (member_index != TabStripModel::kNoTab &&
+              !active_model->IsTabPinned(member_index) &&
+              !IsTabInCachedFolder(profile, GetOrCreateSidebarTabId(member))) {
+            indexed.emplace_back(member_index, member);
+          }
+        }
+        std::sort(indexed.begin(), indexed.end());
+        for (const auto& [idx, member] : indexed) {
+          tabs_to_move.push_back(member);
+        }
+        break;
+      }
+    }
+    if (tabs_to_move.empty()) {
+      tabs_to_move.push_back(contents);
+    }
+
+    int first_unpinned = 0;
+    while (first_unpinned < active_model->count() &&
+           active_model->IsTabPinned(first_unpinned)) {
+      ++first_unpinned;
+    }
+    for (size_t i = 0; i < tabs_to_move.size(); ++i) {
+      const int from_index =
+          active_model->GetIndexOfWebContents(tabs_to_move[i]);
+      const int to_index = first_unpinned + static_cast<int>(i);
+      if (from_index != TabStripModel::kNoTab && from_index != to_index) {
+        active_model->MoveWebContentsAt(from_index, to_index, false);
+      }
+    }
+  }
+
+  base::ListValue moved_ids;
+  base::ListValue tabs_payload;
+  for (content::WebContents* member : tabs_to_move) {
+    const std::string member_id = GetOrCreateSidebarTabId(member);
+    moved_ids.Append(member_id);
+    tabs_payload.Append(
+        base::DictValue()
+            .Set("tabId", member_id)
+            .Set("url", member->GetVisibleURL().spec())
+            .Set("title", base::UTF16ToUTF8(member->GetTitle())));
+  }
+
+  const int target_active_index = active_model->GetIndexOfWebContents(contents);
+  const bool will_change_active =
+      target_active_index != TabStripModel::kNoTab &&
+      active_model->active_index() != target_active_index;
+  if (auto state_it = GetPinnedItemsProfileStates().find(profile);
+      state_it != GetPinnedItemsProfileStates().end()) {
+    for (DaoSidebarUIHandler* handler : state_it->second.handlers) {
+      if (handler->browser_ == active_browser &&
+          handler->IsJavascriptAllowed()) {
+        handler->FireWebUIListener("tabMovedToTop", moved_ids,
+                                   base::Value(primary_tab_id));
+        if (will_change_active) {
+          handler->pending_scroll_target_tab_id_ = primary_tab_id;
+        }
+      }
+    }
+  }
+
+  if (target_active_index != TabStripModel::kNoTab) {
+    active_model->ActivateTabAt(target_active_index);
+  }
+
+  if (profile->IsOffTheRecord()) {
+    auto& data = GetPrivateFolderData(profile);
+    auto result =
+        MoveTabsToTopInFolderData(data.json, tabs_payload, primary_tab_id);
+    if (result && result->changed) {
+      data.json = std::move(result->json);
+      UpdateFolderTabIdsCache(profile, data.json);
+      NotifyFolderDataChanged(profile);
+    }
+  } else {
+    if (auto optimistic = MoveTabsToTopInFolderData(
+            GetProfileFolderCache(profile).json, tabs_payload, primary_tab_id);
+        optimistic && optimistic->changed) {
+      UpdateFolderTabIdsCache(profile, optimistic->json);
+    }
+    const uint64_t move_generation = GetProfileFolderCache(profile).generation;
+    const base::FilePath path =
+        profile->GetPath().AppendASCII("dao_folders.json");
+    GetFolderFileTaskRunner()->PostTaskAndReplyWithResult(
+        FROM_HERE,
+        base::BindOnce(&MoveTabsToTopInFolderFile, path,
+                       std::move(tabs_payload), primary_tab_id),
+        base::BindOnce(
+            [](base::WeakPtr<Profile> weak_profile, uint64_t move_generation,
+               std::optional<MoveTabsToTopResult> result) {
+              if (!weak_profile || !result || !result->changed) {
+                return;
+              }
+              if (GetProfileFolderCache(weak_profile.get()).generation ==
+                  move_generation) {
+                UpdateFolderTabIdsCache(weak_profile.get(), result->json);
+              }
+              NotifyFolderDataChanged(weak_profile.get());
+            },
+            profile->GetWeakPtr(), move_generation));
+  }
+
+  if (active_browser->GetWindow()) {
+    active_browser->GetWindow()->Activate();
+  }
+  contents->Focus();
+  return true;
 }
 
 void DaoSidebarUIHandler::LoadFoldersForTesting(const std::string& callback_id) {
@@ -3119,14 +3369,22 @@ void DaoSidebarUIHandler::HandleSaveClassifiedFolders(
     return;
   }
   const auto path = browser_->GetProfile()->GetPath().AppendASCII("dao_folders.json");
+  const std::string saved_json = args[1].GetString();
+  const uint64_t classify_generation =
+      GetProfileFolderCache(browser_->GetProfile()).generation;
   GetFolderFileTaskRunner()->PostTaskAndReplyWithResult(
       FROM_HERE, base::BindOnce(&UpdateFolderFileIfUnchanged, path,
-                               args[2].GetString(), args[1].GetString()),
+                               args[2].GetString(), saved_json),
       base::BindOnce(
           [](base::WeakPtr<DaoSidebarUIHandler> self,
-             base::WeakPtr<Profile> profile, std::string callback,
+             base::WeakPtr<Profile> profile, uint64_t classify_generation,
+             std::string callback, std::string saved_json,
              uint64_t generation, bool success) {
             if (success && profile) {
+              if (GetProfileFolderCache(profile.get()).generation ==
+                  classify_generation) {
+                UpdateFolderTabIdsCache(profile.get(), saved_json);
+              }
               NotifyFolderDataChanged(profile.get());
             }
             if (self && self->IsJavascriptAllowed() &&
@@ -3135,7 +3393,8 @@ void DaoSidebarUIHandler::HandleSaveClassifiedFolders(
             }
           },
           weak_factory_.GetWeakPtr(), browser_->GetProfile()->GetWeakPtr(),
-          args[0].GetString(), classification_generation_));
+          classify_generation, args[0].GetString(), saved_json,
+          classification_generation_));
 }
 
 void DaoSidebarUIHandler::HandleShowClassificationToast(
@@ -3168,15 +3427,26 @@ void DaoSidebarUIHandler::HandleLoadFolders(const base::ListValue& args) {
 
   Profile* profile = browser_ ? browser_->GetProfile() : Profile::FromWebUI(web_ui());
   if (profile->IsOffTheRecord()) {
-    FireWebUIListener(callback_id, base::Value(*ReadFolderData(profile)));
+    auto contents = ReadFolderData(profile);
+    if (contents) {
+      UpdateFolderTabIdsCache(profile, *contents);
+    }
+    FireWebUIListener(callback_id, base::Value(contents.value_or("null")));
     return;
   }
   const base::FilePath path = profile->GetPath().AppendASCII("dao_folders.json");
+  const uint64_t load_generation = GetProfileFolderCache(profile).generation;
   GetFolderFileTaskRunner()->PostTaskAndReplyWithResult(
       FROM_HERE, base::BindOnce(&ReadFolderFile, path),
       base::BindOnce(
-          [](base::WeakPtr<DaoSidebarUIHandler> self, std::string callback_id,
-             std::optional<std::string> contents) {
+          [](base::WeakPtr<DaoSidebarUIHandler> self,
+             base::WeakPtr<Profile> profile, uint64_t load_generation,
+             std::string callback_id, std::optional<std::string> contents) {
+            if (profile && contents &&
+                GetProfileFolderCache(profile.get()).generation ==
+                    load_generation) {
+              UpdateFolderTabIdsCache(profile.get(), *contents);
+            }
             if (!self || !self->IsJavascriptAllowed()) {
               return;
             }
@@ -3184,7 +3454,8 @@ void DaoSidebarUIHandler::HandleLoadFolders(const base::ListValue& args) {
             self->FireWebUIListener(callback_id,
                                    base::Value(contents.value_or("null")));
           },
-          weak_factory_.GetWeakPtr(), callback_id));
+          weak_factory_.GetWeakPtr(), profile->GetWeakPtr(), load_generation,
+          callback_id));
 }
 
 void DaoSidebarUIHandler::HandleSaveFolders(const base::ListValue& args) {
@@ -3197,21 +3468,32 @@ void DaoSidebarUIHandler::HandleSaveFolders(const base::ListValue& args) {
     NotifyFolderDataChanged(profile);
     return;
   }
+  if (auto merged = MergeFolderData(args[1].GetString(), args[0].GetString(),
+                                    GetProfileFolderCache(profile).json)) {
+    UpdateFolderTabIdsCache(profile, *merged);
+  }
+  const uint64_t save_generation = GetProfileFolderCache(profile).generation;
   const base::FilePath path = profile->GetPath().AppendASCII("dao_folders.json");
   GetFolderFileTaskRunner()->PostTaskAndReplyWithResult(
       FROM_HERE,
-      base::BindOnce(&UpdateFolderFile, path, args[1].GetString(),
+      base::BindOnce(&UpdateFolderFileReturningJson, path, args[1].GetString(),
                      args[0].GetString()),
       base::BindOnce(
-          [](base::WeakPtr<DaoSidebarUIHandler> self, bool success) {
-            if (!success) {
+          [](base::WeakPtr<DaoSidebarUIHandler> self,
+             base::WeakPtr<Profile> profile, uint64_t save_generation,
+             std::optional<std::string> saved) {
+            if (!saved) {
               LOG(ERROR) << "Failed to save Dao folders";
+            } else if (profile &&
+                       GetProfileFolderCache(profile.get()).generation ==
+                           save_generation) {
+              UpdateFolderTabIdsCache(profile.get(), *saved);
             }
             if (self && self->browser_) {
               NotifyFolderDataChanged(self->browser_->GetProfile());
             }
           },
-          weak_factory_.GetWeakPtr()));
+          weak_factory_.GetWeakPtr(), profile->GetWeakPtr(), save_generation));
 }
 
 void DaoSidebarUIHandler::HandleSetStaleTabIds(

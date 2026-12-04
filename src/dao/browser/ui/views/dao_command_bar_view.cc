@@ -74,6 +74,7 @@
 #include "dao/browser/ui/views/dao_suggestion_item_view.h"
 #include "dao/browser/ui/views/dao_tab_commands.h"
 #include "dao/browser/ui/views/sidebar/dao_sidebar_view.h"
+#include "dao/browser/ui/webui/dao_sidebar_ui.h"
 #include "net/base/url_util.h"
 #include "third_party/metrics_proto/omnibox_event.pb.h"
 #include "third_party/metrics_proto/omnibox_focus_type.pb.h"
@@ -2569,6 +2570,43 @@ tabs::TabHandle DaoCommandBarView::FindOpenTabTarget(
   return tabs::TabHandle::Null();
 }
 
+tabs::TabHandle DaoCommandBarView::FindOpenTabTargetByUrl(
+    const GURL& url) const {
+  if (!url.is_valid()) {
+    return tabs::TabHandle::Null();
+  }
+  auto* active_contents =
+      browser_->GetTabStripModel()->GetActiveWebContents();
+  auto find_in_window = [&](BrowserWindowInterface* candidate) {
+    auto* model = candidate->GetTabStripModel();
+    for (int index = 0; index < model->count(); ++index) {
+      auto* tab = model->GetTabAtIndex(index);
+      auto* contents = tab->GetContents();
+      if (contents != active_contents && contents->GetVisibleURL() == url) {
+        return tab->GetHandle();
+      }
+    }
+    return tabs::TabHandle::Null();
+  };
+  // Prefer a matching tab already in the current window before migrating one.
+  if (IsArcTabWindow(browser_)) {
+    if (auto handle = find_in_window(browser_); handle.Get()) {
+      return handle;
+    }
+  }
+  for (auto* candidate : GetAllBrowserWindowInterfaces()) {
+    if (candidate == browser_ ||
+        candidate->GetProfile() != browser_->GetProfile() ||
+        candidate->IsDeleteScheduled() || !IsArcTabWindow(candidate)) {
+      continue;
+    }
+    if (auto handle = find_in_window(candidate); handle.Get()) {
+      return handle;
+    }
+  }
+  return tabs::TabHandle::Null();
+}
+
 void DaoCommandBarView::SwitchToOpenTab(const AutocompleteMatch& match) {
   const auto target = open_tab_targets_.find(
       std::make_pair(match.destination_url, match.description));
@@ -2576,6 +2614,7 @@ void DaoCommandBarView::SwitchToOpenTab(const AutocompleteMatch& match) {
                           ? tabs::TabHandle::Null()
                           : target->second;
   const AutocompleteMatch accepted_match = match;
+  const bool from_new_tab_mode = is_new_tab_mode_;
   // Hide can publish autocomplete updates, so retain values before clearing.
   Hide();
   auto* tab = handle.Get();
@@ -2593,6 +2632,10 @@ void DaoCommandBarView::SwitchToOpenTab(const AutocompleteMatch& match) {
   }
   if (!user_input_text_.empty()) {
     RecordShortcut(accepted_match);
+  }
+  if (from_new_tab_mode) {
+    DaoSidebarUIHandler::MoveOpenTabToTopAndActivate(browser_, tab);
+    return;
   }
   model->ActivateTabAt(index);
   if (target_browser->GetWindow()) {
@@ -2659,6 +2702,7 @@ void DaoCommandBarView::Navigate(const AutocompleteMatch* match) {
     RecordShortcut(*match);
   }
 
+  const bool from_new_tab_mode = is_new_tab_mode_;
   const auto transition =
       use_match ? match->transition : ui::PAGE_TRANSITION_TYPED;
   NavigateParams params(browser_, url,
@@ -2668,10 +2712,24 @@ void DaoCommandBarView::Navigate(const AutocompleteMatch* match) {
       input.typed_url_had_http_scheme() && url == typed_url &&
       (!use_match || match->type == AutocompleteMatchType::kUrlWhatYouTyped);
   const bool switch_tab = use_match && match->has_tab_match.value_or(false);
+  if (switch_tab && from_new_tab_mode) {
+    const tabs::TabHandle target_handle = FindOpenTabTargetByUrl(url);
+    Dismiss();
+    if (tabs::TabInterface* target_tab = target_handle.Get();
+        target_tab &&
+        DaoSidebarUIHandler::MoveOpenTabToTopAndActivate(browser_,
+                                                         target_tab)) {
+      return;
+    }
+    params.disposition = WindowOpenDisposition::SWITCH_TO_TAB;
+    params.path_behavior = NavigateParams::RESPECT;
+    ::Navigate(&params);
+    return;
+  }
   if (switch_tab) {
     params.disposition = WindowOpenDisposition::SWITCH_TO_TAB;
     params.path_behavior = NavigateParams::RESPECT;
-  } else if (is_new_tab_mode_) {
+  } else if (from_new_tab_mode) {
     params.disposition = WindowOpenDisposition::NEW_FOREGROUND_TAB;
     params.tabstrip_index = 0;
     params.web_app_navigation_data.emplace();

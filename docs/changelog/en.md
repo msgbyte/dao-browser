@@ -6,6 +6,7 @@
 
 - After deleting part of a web address in the command bar, pressing Enter now opens the address you kept instead of jumping to a longer suggested page on the same site.
 - Long AI task names and full status or help instructions now wrap across multiple lines in the AI task window and expanded sidebar cards instead of cutting off after a single line.
+- Switching to an already open tab from the new tab command bar now moves it to the top of the current window (or to the top of its folder) before activating it, bringing over tabs from another window too.
 
 ### [1.0.149] - 2026-12-04
 

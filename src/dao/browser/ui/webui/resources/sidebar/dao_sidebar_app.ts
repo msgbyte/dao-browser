@@ -469,6 +469,15 @@ export class DaoSidebarApp extends CrLitElement {
         });
 
     this.addSidebarListener_(
+        'tabMovedToTop', (...args: unknown[]) => {
+          const tabIds = Array.isArray(args[0]) &&
+                  args[0].every(id => typeof id === 'string') ?
+              args[0] as string[] : [];
+          const primaryTabId = typeof args[1] === 'string' ? args[1] : '';
+          this.applyTabMovedToTop_(tabIds, primaryTabId);
+        });
+
+    this.addSidebarListener_(
         'folderContextMenuCommand', (...args: unknown[]) => {
           this.handleFolderContextMenuCommand_(
               args[0] as string, args[1] as string);
@@ -787,6 +796,53 @@ export class DaoSidebarApp extends CrLitElement {
     }
     this.saveFolders_();
     sendNative('moveTab', tabs[0]!.index, this.unpinnedTabs_[0]!.index);
+  }
+
+  /**
+   * Synchronize the in-memory folder order after C++ moves an existing tab to
+   * the top (e.g., Cmd+T switching to an open tab) without re-sending native
+   * move/save commands.
+   */
+  private applyTabMovedToTop_(tabIds: string[], primaryTabId: string) {
+    if (!this.foldersLoaded_ || !primaryTabId) return;
+    const primary = this.findUnpinnedTabById_(primaryTabId);
+    if (!primary) return;
+
+    const folderId = this.folderModel_.findTabFolder(primary);
+    let changed = false;
+    if (folderId) {
+      const folder =
+          this.folderModel_.getFolders().find(f => f.id === folderId)!;
+      if (folder.collapsed) {
+        this.folderModel_.toggleCollapse(folderId);
+        changed = true;
+      }
+      const fromIndex =
+          folder.children.findIndex(child => child.tabId === primaryTabId);
+      if (fromIndex > 0) {
+        this.folderModel_.reorderWithinFolder(folderId, fromIndex, 0);
+        changed = true;
+      }
+    } else {
+      const orderedIds = tabIds.length ? tabIds : [primaryTabId];
+      const items = this.folderModel_.getOrderedItems();
+      const refs = orderedIds.flatMap(id => items.filter(
+          item => item.type === 'tab' && item.tabId === id));
+      if (refs.length > 0 &&
+          !refs.every((ref, index) => items[index] === ref)) {
+        for (const ref of [...refs].reverse()) {
+          this.folderModel_.reorder(items.indexOf(ref), 0);
+        }
+        changed = true;
+      }
+    }
+
+    if (changed) {
+      ++this.folderEditVersion_;
+      this.folderModelVersion_++;
+    }
+    this.autoScrollTabId_ = primaryTabId;
+    this.autoScrollToken_++;
   }
 
   /**

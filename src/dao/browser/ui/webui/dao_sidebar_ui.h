@@ -97,10 +97,18 @@ class DaoSidebarUIHandler : public content::WebUIMessageHandler,
   // Refreshes folder data in all sidebar windows of `profile` after a
   // profile-level writer updates dao_folders.json.
   static void NotifyFolderDataChanged(Profile* profile);
+  static void UpdateFolderTabIdsCache(Profile* profile,
+                                      const std::string& json);
   static std::optional<std::string> ReadFolderData(Profile* profile);
   static bool UpdateFolderData(Profile* profile,
                                const std::string& base_json,
                                const std::string& json);
+  // Moves an existing open tab to the top of `target_browser` (migrating it
+  // across normal same-profile windows when needed, preserving pinned state
+  // and folder membership) and activates it.
+  static bool MoveOpenTabToTopAndActivate(
+      BrowserWindowInterface* target_browser,
+      tabs::TabInterface* tab);
 
   // content::WebUIMessageHandler:
   void RegisterMessages() override;
