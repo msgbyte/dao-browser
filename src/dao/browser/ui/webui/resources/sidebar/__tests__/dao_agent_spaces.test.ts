@@ -59,6 +59,28 @@ function click(target: Element) {
       new MouseEvent('click', {bubbles: true, cancelable: true, composed: true}));
 }
 
+function expectRuleStyle(
+    el: HTMLElement, selector: string,
+    check: (style: CSSStyleDeclaration) => void) {
+  const ctor = customElements.get('dao-agent-spaces') as unknown as {
+    styles: {strings: string[]};
+  };
+  const style = document.createElement('style');
+  style.textContent = ctor.styles.strings.join('');
+  const host = document.createElement('div');
+  host.innerHTML = el.shadowRoot!.innerHTML;
+  document.head.appendChild(style);
+  document.body.appendChild(host);
+  try {
+    const target = host.querySelector<HTMLElement>(selector);
+    expect(target).not.toBeNull();
+    check(getComputedStyle(target!));
+  } finally {
+    host.remove();
+    style.remove();
+  }
+}
+
 describe('dao-agent-spaces', () => {
   beforeAll(async () => {
     await import('../dao_agent_spaces.js');
@@ -569,5 +591,106 @@ describe('dao-agent-spaces', () => {
        click(handBack);
        expect(send).toHaveBeenCalledWith('agentSpaceAction',
                                          ['hand_back', 's1-abcd']);
+     });
+
+  it('wraps long task names and detailed help messages in the task window bar',
+     async () => {
+       const reason =
+           'Sign in to the Cloudflare account that has access to yatoon-prod ' +
+           'and open the IP Geolocation settings page';
+       const {el} = await createElement({
+         spaces: [space({
+           name: 'Verify Cloudflare IP Geolocation configuration',
+           state: 'user_in_control',
+           handoff_reason: 'help_requested',
+           handoff_message: reason,
+         })],
+         currentSpaceId: 's1-abcd',
+       });
+
+       const name = el.shadowRoot!.querySelector<HTMLElement>('.bar .name')!;
+       const detail =
+           el.shadowRoot!.querySelector<HTMLElement>('.bar .detail')!;
+       expect(name.textContent)
+           .toBe('Verify Cloudflare IP Geolocation configuration');
+       expect(detail.textContent).toBe(`[daoAgentSpaceNeedsYou:${reason}]`);
+       expect(detail.classList.contains('attention')).toBe(true);
+
+       expectRuleStyle(el, '.bar .name', nameStyle => {
+         expect(nameStyle.whiteSpace).toBe('normal');
+         expect(nameStyle.textOverflow).toBe('clip');
+         expect(nameStyle.overflowWrap).toBe('anywhere');
+       });
+
+       expectRuleStyle(el, '.bar .detail', detailStyle => {
+         expect(detailStyle.whiteSpace).toBe('pre-wrap');
+         expect(detailStyle.textOverflow).toBe('clip');
+         expect(detailStyle.overflowWrap).toBe('anywhere');
+         expect(detailStyle.overflowY).toBe('auto');
+         expect(detailStyle.maxHeight).toBe('40vh');
+         expect(detailStyle.getPropertyValue('-webkit-line-clamp')).toBe('');
+       });
+     });
+
+  it('wraps attention rows and expanded active task details in the sidebar',
+     async () => {
+       const reason =
+           'Sign in with the account authorized to inspect yatoon-prod';
+       const {el} = await createElement({
+         spaces: [space({
+           name: 'Verify Cloudflare IP Geolocation configuration',
+           state: 'user_in_control',
+           handoff_reason: 'help_requested',
+           handoff_message: reason,
+         })],
+         currentSpaceId: '',
+       });
+
+       expectRuleStyle(el, '.row .detail.attention', collapsedStyle => {
+         expect(collapsedStyle.whiteSpace).toBe('normal');
+         expect(collapsedStyle.overflowWrap).toBe('anywhere');
+         expect(collapsedStyle.getPropertyValue('-webkit-line-clamp'))
+             .toBe('3');
+       });
+
+       click(el.shadowRoot!.querySelector('.row')!);
+       await el.updateComplete;
+
+       expectRuleStyle(el, '.space.expanded .row .name', expandedNameStyle => {
+         expect(expandedNameStyle.whiteSpace).toBe('normal');
+         expect(expandedNameStyle.textOverflow).toBe('clip');
+         expect(expandedNameStyle.overflowWrap).toBe('anywhere');
+       });
+
+       const nowText =
+           el.shadowRoot!.querySelector<HTMLElement>('.now-text.attention')!;
+       expect(nowText.textContent).toBe(`[daoAgentSpaceNeedsYou:${reason}]`);
+       expectRuleStyle(el, '.now-text.attention', nowStyle => {
+         expect(nowStyle.whiteSpace).toBe('pre-wrap');
+         expect(nowStyle.overflowWrap).toBe('anywhere');
+         expect(nowStyle.overflowY).toBe('auto');
+         expect(nowStyle.getPropertyValue('-webkit-line-clamp')).toBe('');
+       });
+
+       push('agentSpacesChanged', {
+         spaces: [space({
+           name: 'Verify Cloudflare IP Geolocation configuration',
+           state: 'finished',
+           summary: 'Checked setting',
+           tabs: [{
+             tab_id: 't1',
+             title: 'Cloudflare IP Geolocation Dashboard',
+             url: 'https://dash.cloudflare.com/',
+             active: true,
+           }],
+         })],
+         currentSpaceId: '',
+       });
+       await el.updateComplete;
+
+       expectRuleStyle(el, '.result-tab .name', resultTabNameStyle => {
+         expect(resultTabNameStyle.whiteSpace).toBe('nowrap');
+         expect(resultTabNameStyle.textOverflow).toBe('ellipsis');
+       });
      });
 });
