@@ -5535,6 +5535,55 @@ IN_PROC_BROWSER_TEST_F(DaoCommandBarBrowserTest,
   }
 }
 
+IN_PROC_BROWSER_TEST_F(DaoCommandBarBrowserTest,
+                       DeletingPathKeepsTypedUrlAheadOfSameOriginCompletion) {
+  ASSERT_TRUE(embedded_test_server()->Start());
+  const GURL base_url = embedded_test_server()->GetURL("/");
+  const GURL subpage_url = embedded_test_server()->GetURL("/title1.html");
+  std::string base_spec = base_url.spec();
+  ASSERT_FALSE(base_spec.empty());
+  if (base_spec.back() == '/') {
+    base_spec.pop_back();
+  }
+  const std::u16string base_text = base::UTF8ToUTF16(base_spec);
+  const std::u16string subpage_text = base::UTF8ToUTF16(subpage_url.spec());
+  ASSERT_TRUE(base::StartsWith(subpage_text, base_text,
+                               base::CompareCase::SENSITIVE));
+
+  auto* bar = GetBrowserView(browser())->dao_command_bar();
+  auto* field = FindDescendantViewOfClass<views::Textfield>(bar);
+  ASSERT_NE(nullptr, field);
+
+  bar->ShowForNewTab();
+  bar->SetUserInputAndInlineAutocompletionForTesting(subpage_text, u"");
+  field->SetSelectedRange(gfx::Range(base_text.length(), subpage_text.length()));
+  SendDialogKey(bar->GetWidget(), ui::VKEY_BACK);
+  ASSERT_EQ(base_text, bar->GetUserInputTextForTesting());
+
+  AutocompleteMatch completion(nullptr, 1500, false,
+                               AutocompleteMatchType::HISTORY_URL);
+  completion.allowed_to_be_default_match = true;
+  completion.destination_url = subpage_url;
+  completion.fill_into_edit = subpage_text;
+  completion.contents = subpage_text;
+  completion.contents_class = {
+      {0, AutocompleteMatch::ACMatchClassification::URL}};
+  bar->SetAutocompleteMatchesForTesting({completion}, /*autocomplete_done=*/true);
+
+  ASSERT_GE(bar->GetVisibleSuggestionCountForTesting(), 2);
+  EXPECT_EQ(base_text, bar->GetVisibleSuggestionTitleForTesting(0));
+  EXPECT_EQ(subpage_text, bar->GetVisibleSuggestionTitleForTesting(1));
+  EXPECT_EQ(0, bar->GetSelectedIndexForTesting());
+  EXPECT_TRUE(bar->GetInlineAutocompletionForTesting().empty());
+
+  ui_test_utils::TabAddedWaiter added(browser());
+  SendDialogKey(bar->GetWidget(), ui::VKEY_RETURN);
+  auto* opened = added.Wait();
+  ASSERT_NE(nullptr, opened);
+  ASSERT_TRUE(content::WaitForLoadStop(opened));
+  EXPECT_EQ(base_url, opened->GetLastCommittedURL());
+}
+
 IN_PROC_BROWSER_TEST_F(DaoCommandBarBrowserTest, PasteUsesOmniboxSanitization) {
   content::BrowserTestClipboardScope clipboard_scope;
   auto* bar = GetBrowserView(browser())->dao_command_bar();
@@ -6782,9 +6831,14 @@ IN_PROC_BROWSER_TEST_F(DaoCommandBarBrowserTest,
       EXPECT_EQ(base::UTF8ToUTF16(input_url.spec()), field->GetText());
 
       EXPECT_EQ(-1, bar->GetSelectedIndexForTesting());
+      EXPECT_EQ(base::UTF8ToUTF16(input_url.spec()),
+                bar->GetVisibleSuggestionTitleForTesting(0));
+      EXPECT_EQ(match.contents, bar->GetVisibleSuggestionTitleForTesting(1));
       if (select_again) {
         SendDialogKey(bar->GetWidget(), ui::VKEY_DOWN);
         ASSERT_EQ(0, bar->GetSelectedIndexForTesting());
+        SendDialogKey(bar->GetWidget(), ui::VKEY_DOWN);
+        ASSERT_EQ(1, bar->GetSelectedIndexForTesting());
         ASSERT_TRUE(bar->IsSelectionPreviewActiveForTesting());
       }
       ui_test_utils::TabAddedWaiter tab_waiter(browser());
