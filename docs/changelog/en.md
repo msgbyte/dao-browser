@@ -4,6 +4,8 @@
 
 ### [Unreleased] Unreleased
 
+### [1.0.149] - 2026-12-04
+
 - Updated the browser engine to Chromium 156.0.8078.129.
 - Opening the same page again from a finished or stopped AI task now returns to its existing tab.
 - The Settings overview now leaves consistent space between sections and above the section you select in the table of contents.
