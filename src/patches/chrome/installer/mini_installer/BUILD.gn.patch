@@ -19,3 +19,11 @@
 +    "//dao/browser/mcp:dao_mcp_helper",
      "//third_party/icu:icudata",
    ]
+@@ -239,6 +243,7 @@
+     }
+     if (!use_v8_context_snapshot || include_both_v8_snapshots) {
+       inputs += [ "$root_out_dir/snapshot_blob.bin" ]
++      deps += [ "//v8:run_mksnapshot_default" ]
+       args += [ "--include_snapshotblob=1" ]
+     }
+   }
