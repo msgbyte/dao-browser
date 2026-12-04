@@ -4,6 +4,7 @@
 
 #include "dao/browser/ui/webui/dao_folder_storage.h"
 
+#include <set>
 #include <utility>
 
 #include "base/files/file_util.h"
@@ -279,6 +280,114 @@ TEST(DaoFolderStorageTest, ClassificationRejectsChangedFileWithoutWriting) {
   EXPECT_EQ(renamed, ReadFolderFile(path));
   EXPECT_FALSE(UpdateFolderFileIfUnchanged(path, *renamed, "broken"));
   EXPECT_EQ(renamed, ReadFolderFile(path));
+}
+
+TEST(DaoFolderStorageTest, MovesLooseTabsAndSplitsToTopWithoutDisturbingFolders) {
+  constexpr char kInitial[] =
+      R"({"version":1,"items":[)"
+      R"({"type":"folder","id":"work","name":"Work","collapsed":true,"children":[)"
+      R"({"type":"tab","tabId":"f1","url":"https://f1.example/","title":"F1"},)"
+      R"({"type":"tab","tabId":"f2","url":"https://f2.example/","title":"F2"}]},)"
+      R"({"type":"tab","tabId":"loose-1","url":"https://1.example/","title":"One"},)"
+      R"({"type":"tab","tabId":"split-1","url":"https://s1.example/","title":"S1"},)"
+      R"({"type":"tab","tabId":"split-2","url":"https://s2.example/","title":"S2"}]})";
+
+  auto folder_ids = ExtractFolderTabIds(kInitial);
+  ASSERT_TRUE(folder_ids);
+  EXPECT_EQ((std::set<std::string>{"f1", "f2"}), *folder_ids);
+
+  base::ListValue split_tabs;
+  split_tabs.Append(base::DictValue()
+                        .Set("tabId", "split-1")
+                        .Set("url", "https://s1.example/")
+                        .Set("title", "S1"));
+  split_tabs.Append(base::DictValue()
+                        .Set("tabId", "split-2")
+                        .Set("url", "https://s2.example/")
+                        .Set("title", "S2"));
+
+  auto moved = MoveTabsToTopInFolderData(kInitial, split_tabs, "split-2");
+  ASSERT_TRUE(moved);
+  EXPECT_TRUE(moved->changed);
+  EXPECT_FALSE(moved->in_folder);
+
+  auto data = base::JSONReader::ReadDict(moved->json, base::JSON_PARSE_RFC);
+  ASSERT_TRUE(data);
+  const auto& items = *data->FindList("items");
+  ASSERT_EQ(4u, items.size());
+  EXPECT_EQ("split-1", *items[0].GetDict().FindString("tabId"));
+  EXPECT_EQ("split-2", *items[1].GetDict().FindString("tabId"));
+  EXPECT_EQ("work", *items[2].GetDict().FindString("id"));
+  EXPECT_EQ("loose-1", *items[3].GetDict().FindString("tabId"));
+
+  // Repeating when already at the top is a no-op.
+  auto repeated = MoveTabsToTopInFolderData(moved->json, split_tabs, "split-2");
+  ASSERT_TRUE(repeated);
+  EXPECT_FALSE(repeated->changed);
+  EXPECT_FALSE(repeated->in_folder);
+
+  // Moving a folder tab keeps its membership, moves it to child 0, and expands.
+  base::ListValue folder_tab;
+  folder_tab.Append(base::DictValue()
+                        .Set("tabId", "f2")
+                        .Set("url", "https://f2.example/")
+                        .Set("title", "F2"));
+  auto moved_in_folder =
+      MoveTabsToTopInFolderData(moved->json, folder_tab, "f2");
+  ASSERT_TRUE(moved_in_folder);
+  EXPECT_TRUE(moved_in_folder->changed);
+  EXPECT_TRUE(moved_in_folder->in_folder);
+  auto folder_data =
+      base::JSONReader::ReadDict(moved_in_folder->json, base::JSON_PARSE_RFC);
+  ASSERT_TRUE(folder_data);
+  const auto& updated_items = *folder_data->FindList("items");
+  ASSERT_EQ(4u, updated_items.size());
+  const auto& work = updated_items[2].GetDict();
+  EXPECT_EQ("work", *work.FindString("id"));
+  EXPECT_EQ(false, work.FindBool("collapsed"));
+  const auto& children = *work.FindList("children");
+  ASSERT_EQ(2u, children.size());
+  EXPECT_EQ("f2", *children[0].GetDict().FindString("tabId"));
+  EXPECT_EQ("f1", *children[1].GetDict().FindString("tabId"));
+}
+
+TEST(DaoFolderStorageTest, MoveToTopFileSkipsEmptyAndPreservesInvalidData) {
+  base::ScopedTempDir temp;
+  ASSERT_TRUE(temp.CreateUniqueTempDir());
+  const auto path = temp.GetPath().AppendASCII("folders.json");
+
+  base::ListValue tabs;
+  tabs.Append(base::DictValue()
+                  .Set("tabId", "tab-new")
+                  .Set("url", "https://new.example/")
+                  .Set("title", "New"));
+
+  // Missing file stays missing.
+  auto empty_result = MoveTabsToTopInFolderFile(path, tabs, "tab-new");
+  ASSERT_TRUE(empty_result);
+  EXPECT_FALSE(empty_result->changed);
+  EXPECT_FALSE(base::PathExists(path));
+
+  // Existing folder file prepends an untracked loose tab ahead of folders.
+  ASSERT_TRUE(UpdateFolderFile(path, "", kFolders));
+  auto moved = MoveTabsToTopInFolderFile(path, tabs, "tab-new");
+  ASSERT_TRUE(moved);
+  EXPECT_TRUE(moved->changed);
+  auto saved = ReadFolderFile(path);
+  ASSERT_TRUE(saved);
+  auto data = base::JSONReader::ReadDict(*saved, base::JSON_PARSE_RFC);
+  ASSERT_TRUE(data);
+  const auto& items = *data->FindList("items");
+  ASSERT_EQ(2u, items.size());
+  EXPECT_EQ("tab-new", *items[0].GetDict().FindString("tabId"));
+  EXPECT_EQ("a", *items[1].GetDict().FindString("id"));
+
+  // Invalid file fails closed without overwriting.
+  ASSERT_TRUE(base::WriteFile(path, "broken"));
+  EXPECT_FALSE(MoveTabsToTopInFolderFile(path, tabs, "tab-new"));
+  std::string disk;
+  ASSERT_TRUE(base::ReadFileToString(path, &disk));
+  EXPECT_EQ("broken", disk);
 }
 
 }  // namespace dao

@@ -6,6 +6,7 @@
 #define DAO_BROWSER_UI_WEBUI_DAO_FOLDER_STORAGE_H_
 
 #include <optional>
+#include <set>
 #include <string>
 
 #include "base/files/file_path.h"
@@ -40,6 +41,10 @@ std::optional<std::string> ReadFolderFile(const base::FilePath& path);
 bool UpdateFolderFile(const base::FilePath& path,
                       const std::string& base_json,
                       const std::string& json);
+std::optional<std::string> UpdateFolderFileReturningJson(
+    const base::FilePath& path,
+    const std::string& base_json,
+    const std::string& json);
 
 // Moves `tabs` (tab items with tabId, url and title) into the folder
 // `folder_id` in the latest file, creating it at the top as `folder_name`.
@@ -52,6 +57,30 @@ bool AddTabsToFolderFile(const base::FilePath& path,
 bool UpdateFolderFileIfUnchanged(const base::FilePath& path,
                                  const std::string& base_json,
                                  const std::string& json);
+
+// Extracts the set of stable tabIds currently stored inside folder children.
+std::optional<std::set<std::string>> ExtractFolderTabIds(
+    const std::string& json);
+
+struct MoveTabsToTopResult {
+  std::string json;
+  bool changed = false;
+  bool in_folder = false;
+};
+
+// Moves `tabs` (ordered tab items with tabId, url, and title) to the top of
+// top-level items, or—if `primary_tab_id` belongs to a folder—moves
+// `primary_tab_id` to the top of that folder's children and expands the folder
+// without changing membership. Empty folder data is left unchanged.
+std::optional<MoveTabsToTopResult> MoveTabsToTopInFolderData(
+    const std::string& json,
+    const base::ListValue& tabs,
+    const std::string& primary_tab_id);
+
+std::optional<MoveTabsToTopResult> MoveTabsToTopInFolderFile(
+    const base::FilePath& path,
+    const base::ListValue& tabs,
+    const std::string& primary_tab_id);
 
 }  // namespace dao
 

@@ -446,16 +446,26 @@ std::optional<std::string> ReadFolderFile(const base::FilePath& path) {
   return MergeFolderData("", "", *contents);
 }
 
-bool UpdateFolderFile(const base::FilePath& path,
-                      const std::string& base_json,
-                      const std::string& json) {
+std::optional<std::string> UpdateFolderFileReturningJson(
+    const base::FilePath& path,
+    const std::string& base_json,
+    const std::string& json) {
   base::AutoLock lock(FolderFileLock());
   auto contents = ReadFile(path);
   if (!contents) {
-    return false;
+    return std::nullopt;
   }
   auto merged = MergeFolderData(base_json, json, *contents);
-  return merged && WritePinnedTabsFileAtomically(path, *merged);
+  if (!merged || !WritePinnedTabsFileAtomically(path, *merged)) {
+    return std::nullopt;
+  }
+  return merged;
+}
+
+bool UpdateFolderFile(const base::FilePath& path,
+                      const std::string& base_json,
+                      const std::string& json) {
+  return UpdateFolderFileReturningJson(path, base_json, json).has_value();
 }
 
 bool AddTabsToFolderFile(const base::FilePath& path,
@@ -541,6 +551,186 @@ bool UpdateFolderFileIfUnchanged(const base::FilePath& path,
   }
   auto merged = MergeFolderData(base_json, json, *contents);
   return merged && WritePinnedTabsFileAtomically(path, *merged);
+}
+
+std::optional<std::set<std::string>> ExtractFolderTabIds(
+    const std::string& json) {
+  if (json.empty()) {
+    return std::set<std::string>{};
+  }
+  auto normalized = MergeFolderData("", "", json);
+  auto data = normalized ? ParseFolders(*normalized) : std::nullopt;
+  const base::ListValue* items = data ? data->FindList("items") : nullptr;
+  if (!items) {
+    return std::nullopt;
+  }
+  std::set<std::string> tab_ids;
+  for (const base::Value& value : *items) {
+    const base::DictValue& item = value.GetDict();
+    if (*item.FindString("type") != "folder") {
+      continue;
+    }
+    for (const base::Value& child : *item.FindList("children")) {
+      const std::string* id = child.GetDict().FindString("tabId");
+      if (id && !id->empty()) {
+        tab_ids.insert(*id);
+      }
+    }
+  }
+  return tab_ids;
+}
+
+std::optional<MoveTabsToTopResult> MoveTabsToTopInFolderData(
+    const std::string& json,
+    const base::ListValue& tabs,
+    const std::string& primary_tab_id) {
+  if (primary_tab_id.empty() || tabs.empty()) {
+    return std::nullopt;
+  }
+  for (const base::Value& tab : tabs) {
+    const base::DictValue* dict = tab.GetIfDict();
+    const std::string* id = dict ? dict->FindString("tabId") : nullptr;
+    if (!id || id->empty() || !dict->FindString("url") ||
+        !dict->FindString("title")) {
+      return std::nullopt;
+    }
+  }
+  if (json.empty()) {
+    return MoveTabsToTopResult{};
+  }
+  auto normalized = MergeFolderData("", "", json);
+  auto data = normalized ? ParseFolders(*normalized) : std::nullopt;
+  base::ListValue* items = data ? data->FindList("items") : nullptr;
+  if (!items) {
+    return std::nullopt;
+  }
+  if (items->empty()) {
+    return MoveTabsToTopResult{
+        .json = std::move(*normalized), .changed = false, .in_folder = false};
+  }
+
+  std::set<std::string> folder_tab_ids;
+  for (base::Value& value : *items) {
+    base::DictValue& item = value.GetDict();
+    if (*item.FindString("type") != "folder") {
+      continue;
+    }
+    base::ListValue* children = item.FindList("children");
+    for (size_t i = 0; i < children->size(); ++i) {
+      const std::string* id = (*children)[i].GetDict().FindString("tabId");
+      if (!id || id->empty()) {
+        continue;
+      }
+      folder_tab_ids.insert(*id);
+      if (*id != primary_tab_id) {
+        continue;
+      }
+      bool changed = false;
+      if (item.FindBool("collapsed").value_or(false)) {
+        item.Set("collapsed", false);
+        changed = true;
+      }
+      if (i > 0) {
+        base::ListValue reordered;
+        reordered.Append(std::move((*children)[i]));
+        for (size_t k = 0; k < children->size(); ++k) {
+          if (k != i) {
+            reordered.Append(std::move((*children)[k]));
+          }
+        }
+        *children = std::move(reordered);
+        changed = true;
+      }
+      if (!changed) {
+        return MoveTabsToTopResult{
+            .json = std::move(*normalized), .changed = false, .in_folder = true};
+      }
+      std::optional<std::string> out = base::WriteJson(*data);
+      if (!out) {
+        return std::nullopt;
+      }
+      return MoveTabsToTopResult{
+          .json = std::move(*out), .changed = true, .in_folder = true};
+    }
+  }
+
+  std::vector<base::DictValue> promoted;
+  std::set<std::string> promoted_ids;
+  for (const base::Value& tab : tabs) {
+    const base::DictValue& dict = tab.GetDict();
+    const std::string& id = *dict.FindString("tabId");
+    if (folder_tab_ids.contains(id) || !promoted_ids.insert(id).second) {
+      continue;
+    }
+    base::DictValue entry;
+    entry.Set("type", "tab");
+    entry.Set("tabId", id);
+    entry.Set("url", *dict.FindString("url"));
+    entry.Set("title", *dict.FindString("title"));
+    promoted.push_back(std::move(entry));
+  }
+  if (promoted.empty()) {
+    return MoveTabsToTopResult{
+        .json = std::move(*normalized), .changed = false, .in_folder = false};
+  }
+
+  bool already_at_top = items->size() >= promoted.size();
+  for (size_t i = 0; already_at_top && i < promoted.size(); ++i) {
+    const base::DictValue& existing = (*items)[i].GetDict();
+    const std::string* id = *existing.FindString("type") == "tab"
+                                ? existing.FindString("tabId")
+                                : nullptr;
+    if (!id || *id != *promoted[i].FindString("tabId")) {
+      already_at_top = false;
+    }
+  }
+  if (already_at_top) {
+    return MoveTabsToTopResult{
+        .json = std::move(*normalized), .changed = false, .in_folder = false};
+  }
+
+  base::ListValue reordered;
+  for (base::DictValue& entry : promoted) {
+    reordered.Append(std::move(entry));
+  }
+  for (base::Value& existing : *items) {
+    const base::DictValue& dict = existing.GetDict();
+    const std::string* id =
+        *dict.FindString("type") == "tab" ? dict.FindString("tabId") : nullptr;
+    if (id && promoted_ids.contains(*id)) {
+      continue;
+    }
+    reordered.Append(std::move(existing));
+  }
+  *items = std::move(reordered);
+  if (!ValidItems(*items, true)) {
+    return std::nullopt;
+  }
+  std::optional<std::string> out = base::WriteJson(*data);
+  if (!out) {
+    return std::nullopt;
+  }
+  return MoveTabsToTopResult{
+      .json = std::move(*out), .changed = true, .in_folder = false};
+}
+
+std::optional<MoveTabsToTopResult> MoveTabsToTopInFolderFile(
+    const base::FilePath& path,
+    const base::ListValue& tabs,
+    const std::string& primary_tab_id) {
+  base::AutoLock lock(FolderFileLock());
+  auto contents = ReadFile(path);
+  if (!contents) {
+    return std::nullopt;
+  }
+  auto result = MoveTabsToTopInFolderData(*contents, tabs, primary_tab_id);
+  if (!result || !result->changed) {
+    return result;
+  }
+  if (!WritePinnedTabsFileAtomically(path, result->json)) {
+    return std::nullopt;
+  }
+  return result;
 }
 
 }  // namespace dao
