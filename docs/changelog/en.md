@@ -4,6 +4,8 @@
 
 ### [Unreleased] Unreleased
 
+- On Windows, the Dao Lite guide now shows how to preserve Chinese and other non-ASCII text in task titles and summaries when sending scripts from PowerShell.
+
 ### [1.0.150] - 2026-12-05
 
 - After deleting part of a web address in the command bar, pressing Enter now opens the address you kept instead of jumping to a longer suggested page on the same site.

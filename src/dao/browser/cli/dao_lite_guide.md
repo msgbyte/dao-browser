@@ -59,17 +59,31 @@ dao-browser skill --lite
 dao-browser mcp
 ```
 
-- `run` executes one JavaScript snippet (top-level `await`, `return` the
-  result, `console.log` for notes). Pass a file path, or `-` / nothing to
-  read the script from stdin:
+`run` executes one JavaScript snippet (top-level `await`, `return` the
+result, `console.log` for notes). Pass a UTF-8 script file to `dao-browser run FILE`,
+or pass `-` / omit the file to read UTF-8 from stdin.
 
-  ```
-  dao-browser run --client Codex --reason "Research the requested order" <<'EOF'
-  const s = await dao.createSpace('Check order status', 'https://example.com/orders');
-  const rows = await s.find({role: 'row'});
-  return {space_id: s.id, rows: rows.matches.map(m => m.name)};
-  EOF
-  ```
+In PowerShell, set `$OutputEncoding` in the same shell invocation as each
+pipeline. Windows PowerShell 5.1 otherwise sends non-ASCII characters as `?`,
+including localized task names, summaries, and search terms.
+
+```powershell
+$OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+@'
+const s = await dao.createSpace('Check order status', 'https://example.com/orders');
+return {space_id: s.id};
+'@ | dao-browser run --client Codex --reason "Research the requested order"
+```
+
+In a POSIX shell:
+
+```sh
+dao-browser run --client Codex --reason "Research the requested order" <<'EOF'
+const s = await dao.createSpace('Check order status', 'https://example.com/orders');
+const rows = await s.find({role: 'row'});
+return {space_id: s.id, rows: rows.matches.map(m => m.name)};
+EOF
+```
 
 - `call` runs a single tool, e.g.
   `dao-browser call list_spaces` or

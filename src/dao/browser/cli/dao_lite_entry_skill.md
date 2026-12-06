@@ -24,3 +24,9 @@ Before using Dao Lite in a task, run:
 Follow the guide printed by the installed Dao. Read it again after Dao updates.
 Keep the user's explicit skill choice when following the guide, even if an
 older guide suggests another mode.
+
+When piping a script to `dao-browser run` in PowerShell, set
+`$OutputEncoding = [System.Text.UTF8Encoding]::new($false)` in the same shell
+invocation as each pipeline. Windows PowerShell 5.1 otherwise replaces
+non-ASCII text in task names, summaries, and script arguments with `?`.
+You can also pass a UTF-8 script file to `dao-browser run FILE`.

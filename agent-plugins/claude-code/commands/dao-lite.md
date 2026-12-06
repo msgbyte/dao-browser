@@ -17,4 +17,10 @@ task complexity alone is not a reason to split the work into more spaces.
 Keep the user's explicit skill choice when following the guide, even if an
 older guide suggests another mode.
 
+When piping a script to `dao-browser run` in PowerShell, set
+`$OutputEncoding = [System.Text.UTF8Encoding]::new($false)` in the same shell
+invocation as each pipeline. Windows PowerShell 5.1 otherwise replaces
+non-ASCII text in task names, summaries, and script arguments with `?`.
+You can also pass a UTF-8 script file to `dao-browser run FILE`.
+
 Run `dao-browser skill --lite`, read the guide it prints, then handle this task: $ARGUMENTS
