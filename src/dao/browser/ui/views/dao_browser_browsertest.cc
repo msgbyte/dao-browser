@@ -12863,6 +12863,10 @@ IN_PROC_BROWSER_TEST_F(DaoControlCenterPopupBrowserTest,
       browser()->tab_strip_model()->GetActiveWebContents();
   ASSERT_NE(nullptr, web_contents);
   ASSERT_TRUE(content::WaitForLoadStop(web_contents));
+  // The renderer can report its background color after loading stops.
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    return web_contents->GetBackgroundColor() == SkColorSetRGB(12, 34, 56);
+  }));
 
   auto* address_bar = GetBrowserView(browser())->dao_address_bar();
   ASSERT_NE(nullptr, address_bar);
