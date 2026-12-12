@@ -261,7 +261,6 @@ void DaoMiniDaoSiteCenterPopup::BuildMainPanel() {
   extensions_section_ = extensions_scroll->SetContents(
       std::make_unique<DaoControlCenterExtensionsSection>(
           browser_,
-          DaoControlCenterExtensionsSection::ActionsPlacement::kHeader,
           base::BindRepeating(&DaoMiniDaoSiteCenterPopup::Hide,
                               base::Unretained(this)),
           base::BindRepeating(

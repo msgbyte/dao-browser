@@ -12436,6 +12436,69 @@ IN_PROC_BROWSER_TEST_F(DaoControlCenterPopupBrowserTest,
 }
 
 IN_PROC_BROWSER_TEST_F(DaoControlCenterPopupBrowserTest,
+                       ExtensionsTileKeepsOverflowInline) {
+  auto* profile = browser()->GetProfile();
+  auto* model = ToolbarActionsModel::Get(profile);
+  ASSERT_NE(nullptr, model);
+  std::vector<std::unique_ptr<extensions::TestExtensionDir>> dirs;
+  std::vector<scoped_refptr<const extensions::Extension>> loaded;
+  for (int i = 0; i < 8; ++i) {
+    dirs.push_back(std::make_unique<extensions::TestExtensionDir>());
+    auto extension = LoadActionExtension(profile, dirs.back().get());
+    ASSERT_TRUE(extension);
+    if (i < 6) {
+      model->SetActionVisibility(extension->id(), true);
+    }
+    loaded.push_back(extension);
+  }
+  // The sixth pin has no toolbar slot. Give it a distinguishable icon.
+  SetActionIconForActiveTab(browser(), *loaded[5], SK_ColorRED);
+
+  auto* browser_view = GetBrowserView(browser());
+  auto* popup = browser_view->dao_control_center_popup();
+  ASSERT_NE(nullptr, popup);
+  popup->ShowAt(gfx::Point(400, 100));
+  browser_view->DeprecatedLayoutImmediately();
+  auto* section =
+      FindDescendantViewOfClass<DaoControlCenterExtensionsSection>(popup);
+  ASSERT_NE(nullptr, section);
+  auto* title = FindDescendantLabelWithText(
+      section, l10n_util::GetStringUTF16(IDS_DAO_CONTROL_CENTER_EXTENSIONS));
+  auto* add = FindButtonWithAccessibleName(
+      section, l10n_util::GetStringUTF16(IDS_DAO_CONTROL_CENTER_ADD_EXTENSION));
+  ASSERT_NE(nullptr, title);
+  ASSERT_NE(nullptr, add);
+  std::vector<views::ImageButton*> buttons;
+  CollectDescendantImageButtons(section, &buttons);
+  int visible_count = 0;
+  views::ImageButton* overflow_button = nullptr;
+  for (auto* button : buttons) {
+    if (!button->IsDrawn()) {
+      continue;
+    }
+    ++visible_count;
+    EXPECT_EQ(button->GetLocalBounds(), button->GetVisibleBounds());
+    const auto bounds = button->GetBoundsInScreen();
+    EXPECT_LE(title->GetBoundsInScreen().right(), bounds.x());
+    EXPECT_LE(bounds.right(), add->GetBoundsInScreen().x());
+    EXPECT_EQ(add->GetBoundsInScreen().CenterPoint().y(),
+              bounds.CenterPoint().y());
+    if (GetCenterPixelColor(button->GetImage(views::Button::STATE_NORMAL)) ==
+        SK_ColorRED) {
+      overflow_button = button;
+    }
+  }
+  EXPECT_EQ(3, visible_count);
+  ASSERT_NE(nullptr, overflow_button);
+  model->SetActionVisibility(loaded.front()->id(), false);
+  browser_view->DeprecatedLayoutImmediately();
+  EXPECT_FALSE(overflow_button->IsDrawn());
+  EXPECT_TRUE(
+      browser_view->dao_address_bar()->IsExtensionVisible(loaded[5]->id()));
+  popup->Hide();
+}
+
+IN_PROC_BROWSER_TEST_F(DaoControlCenterPopupBrowserTest,
                        ExtensionsTileWrapsIconsBelowHeaderActions) {
   // One more extension than fits in a single row of the tile.
   constexpr size_t kExtensionCount = 9;
@@ -12827,6 +12890,22 @@ IN_PROC_BROWSER_TEST_F(DaoControlCenterPopupBrowserTest,
   auto* popup_button =
       FindImageButtonWithAccessibleName(extensions_section, extension_name);
   ASSERT_NE(nullptr, popup_button);
+  auto* browser_view = GetBrowserView(browser());
+  browser_view->DeprecatedLayoutImmediately();
+  EXPECT_TRUE(pinned_button->IsDrawn());
+  EXPECT_FALSE(popup_button->IsDrawn());
+  auto* manage = FindButtonWithAccessibleName(
+      extensions_section,
+      l10n_util::GetStringUTF16(IDS_DAO_CONTROL_CENTER_MANAGE_EXTENSIONS));
+  ASSERT_NE(nullptr, manage);
+  EXPECT_EQ(manage->GetLocalBounds(), manage->GetVisibleBounds());
+  EXPECT_EQ(manage->height(), extensions_section->height());
+
+  model->SetActionVisibility(extension->id(), false);
+  browser_view->DeprecatedLayoutImmediately();
+  EXPECT_FALSE(pinned_container->GetVisible());
+  EXPECT_TRUE(popup_button->IsDrawn());
+  EXPECT_EQ(popup_button->GetLocalBounds(), popup_button->GetVisibleBounds());
   EXPECT_EQ(
       SK_ColorRED,
       GetCenterPixelColor(popup_button->GetImage(views::Button::STATE_NORMAL)));
@@ -12836,6 +12915,12 @@ IN_PROC_BROWSER_TEST_F(DaoControlCenterPopupBrowserTest,
                           SK_ColorRED)
           .size());
 
+  model->SetActionVisibility(extension->id(), true);
+  browser_view->DeprecatedLayoutImmediately();
+  EXPECT_TRUE(browser_view->dao_address_bar()->IsExtensionVisible(
+      extension->id()));
+  EXPECT_FALSE(popup_button->IsDrawn());
+  EXPECT_EQ(manage->height(), extensions_section->height());
   popup->Hide();
 }
 
@@ -12977,23 +13062,6 @@ IN_PROC_BROWSER_TEST_F(DaoControlCenterPopupBrowserTest,
   EXPECT_LE(pinned_initial_badge_bounds.width(), 10);
   EXPECT_LE(pinned_initial_badge_bounds.height(), 10);
 
-  auto* popup = GetBrowserView(browser())->dao_control_center_popup();
-  ASSERT_NE(nullptr, popup);
-  popup->ShowAt(gfx::Point(100, 100));
-
-  auto* extensions_section =
-      FindDescendantViewOfClass<DaoControlCenterExtensionsSection>(popup);
-  ASSERT_NE(nullptr, extensions_section);
-  auto* popup_button =
-      FindImageButtonWithAccessibleName(extensions_section, extension_name);
-  ASSERT_NE(nullptr, popup_button);
-  EXPECT_TRUE(ImageContainsApproximateColor(
-      popup_button->GetImage(views::Button::STATE_NORMAL), kInitialBadgeColor));
-  const gfx::Rect popup_initial_badge_bounds = GetExactColorBounds(
-      popup_button->GetImage(views::Button::STATE_NORMAL), kInitialBadgeColor);
-  EXPECT_LE(popup_initial_badge_bounds.width(), 10);
-  EXPECT_LE(popup_initial_badge_bounds.height(), 10);
-
   SetActionBadgeForActiveTab(browser(), *extension, "999+",
                              kUpdatedBadgeTextColor, kUpdatedBadgeColor);
 
@@ -13018,6 +13086,32 @@ IN_PROC_BROWSER_TEST_F(DaoControlCenterPopupBrowserTest,
   EXPECT_FALSE(ImageContainsApproximateColor(
       pinned_button->GetImage(views::Button::STATE_NORMAL),
       kInitialBadgeColor));
+
+  model->SetActionVisibility(extension->id(), false);
+  SetActionBadgeForActiveTab(browser(), *extension, "1", SK_ColorBLACK,
+                             kInitialBadgeColor);
+
+  auto* popup = GetBrowserView(browser())->dao_control_center_popup();
+  ASSERT_NE(nullptr, popup);
+  popup->ShowAt(gfx::Point(100, 100));
+
+  auto* extensions_section =
+      FindDescendantViewOfClass<DaoControlCenterExtensionsSection>(popup);
+  ASSERT_NE(nullptr, extensions_section);
+  auto* popup_button =
+      FindImageButtonWithAccessibleName(extensions_section, extension_name);
+  ASSERT_NE(nullptr, popup_button);
+  GetBrowserView(browser())->DeprecatedLayoutImmediately();
+  EXPECT_TRUE(popup_button->IsDrawn());
+  EXPECT_TRUE(ImageContainsApproximateColor(
+      popup_button->GetImage(views::Button::STATE_NORMAL), kInitialBadgeColor));
+  const gfx::Rect popup_initial_badge_bounds = GetExactColorBounds(
+      popup_button->GetImage(views::Button::STATE_NORMAL), kInitialBadgeColor);
+  EXPECT_LE(popup_initial_badge_bounds.width(), 10);
+  EXPECT_LE(popup_initial_badge_bounds.height(), 10);
+
+  SetActionBadgeForActiveTab(browser(), *extension, "999+",
+                             kUpdatedBadgeTextColor, kUpdatedBadgeColor);
 
   EXPECT_EQ(popup_button, FindImageButtonWithAccessibleName(extensions_section,
                                                             extension_name));
@@ -13552,8 +13646,13 @@ IN_PROC_BROWSER_TEST_F(DaoLittleDaoViewBrowserTest,
   std::vector<std::unique_ptr<extensions::TestExtensionDir>> extension_dirs;
   for (size_t i = 0; i < kExtensionCount; ++i) {
     extension_dirs.push_back(std::make_unique<extensions::TestExtensionDir>());
-    ASSERT_TRUE(LoadActionExtension(browser()->GetProfile(),
-                                    extension_dirs.back().get()));
+    auto extension = LoadActionExtension(browser()->GetProfile(),
+                                         extension_dirs.back().get());
+    ASSERT_TRUE(extension);
+    if (i == 0) {
+      ToolbarActionsModel::Get(browser()->GetProfile())
+          ->SetActionVisibility(extension->id(), true);
+    }
   }
 
   BrowserWindowInterface* little_dao_browser =

@@ -8,7 +8,6 @@
 #include <map>
 #include <memory>
 #include <string>
-#include <vector>
 
 #include "base/functional/callback.h"
 #include "base/memory/raw_ptr.h"
@@ -16,7 +15,9 @@
 #include "chrome/browser/ui/toolbar/toolbar_actions_model.h"
 #include "extensions/browser/extension_action_icon_factory.h"
 #include "ui/views/context_menu_controller.h"
+#include "ui/views/layout/delegating_layout_manager.h"
 #include "ui/views/view.h"
+#include "ui/views/view_tracker.h"
 
 class BrowserWindowInterface;
 class BrowserView;
@@ -43,27 +44,20 @@ class MenuRunner;
 
 namespace dao {
 
-// Displays installed extension icons with "Add" and "Manage" shortcut buttons.
+class DaoAddressBarView;
+
+// Displays extension actions not already visible in the opening address bar.
 class DaoControlCenterExtensionsSection
     : public views::View,
+      public views::LayoutDelegate,
       public ToolbarActionsModel::Observer,
       public views::ContextMenuController,
       public extensions::ExtensionActionIconFactory::Observer {
   METADATA_HEADER(DaoControlCenterExtensionsSection, views::View)
 
  public:
-  // Where the "Add" and "Manage" shortcut buttons are placed.
-  enum class ActionsPlacement {
-    // After the extension icons, in a single row.
-    kGrid,
-    // In a titled header above the extension icons, which wrap onto as many
-    // rows as needed.
-    kHeader,
-  };
-
-  DaoControlCenterExtensionsSection(
+  explicit DaoControlCenterExtensionsSection(
       BrowserWindowInterface* browser,
-      ActionsPlacement actions_placement,
       base::RepeatingClosure close_host_callback = base::RepeatingClosure(),
       base::RepeatingCallback<views::View*()> anchor_view_callback =
           base::RepeatingCallback<views::View*()>());
@@ -73,8 +67,8 @@ class DaoControlCenterExtensionsSection
       const DaoControlCenterExtensionsSection&) = delete;
   ~DaoControlCenterExtensionsSection() override;
 
-  // Rebuild the extensions grid from the current model.
-  void Refresh();
+  // Mini Dao has no address bar and shows every extension action.
+  void Refresh(DaoAddressBarView* address_bar = nullptr);
 
   // Re-apply theme colors to the header title.
   void ApplyTheme();
@@ -96,10 +90,12 @@ class DaoControlCenterExtensionsSection
   void OnIconUpdated() override;
 
  private:
+  // views::LayoutDelegate:
+  views::ProposedLayout CalculateProposedLayout(
+      const views::SizeBounds& size_bounds) const override;
+
   void RebuildGrid();
-  // Appends the "Add" and "Manage" shortcut buttons to `parent`, styled for
-  // `actions_placement_`.
-  void AddActionButtons(views::View* parent);
+  void AddActionButtons();
   gfx::ImageSkia GetIconForExtension(const std::string& extension_id,
                                      const extensions::Extension& extension);
   bool UpdateButtonIcon(const std::string& extension_id);
@@ -115,9 +111,9 @@ class DaoControlCenterExtensionsSection
   std::string GetExtensionIdForView(views::View* view) const;
 
   raw_ptr<BrowserWindowInterface> browser_;
-  const ActionsPlacement actions_placement_;
+  views::ViewTracker address_bar_;
   raw_ptr<views::Label> header_title_ = nullptr;
-  raw_ptr<views::View> grid_ = nullptr;
+  raw_ptr<views::View> header_actions_ = nullptr;
   raw_ptr<ToolbarActionsModel> model_ = nullptr;
   bool grid_dirty_ = true;
   base::RepeatingClosure close_host_callback_;

@@ -4,6 +4,7 @@
 
 ### [Unreleased] Unreleased
 
+- Control Center now shows only extensions you can't already see in the address bar. When just a few remain, they fit on the same row as the Extensions heading.
 - On Windows, the Dao Lite guide now shows how to preserve Chinese and other non-ASCII text in task titles and summaries when sending scripts from PowerShell.
 - The Local agent collaboration card now lines up with the other Settings cards, and the cards fit the content column in narrow windows.
 

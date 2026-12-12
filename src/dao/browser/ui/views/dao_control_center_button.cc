@@ -7,6 +7,7 @@
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/views/frame/browser_view.h"
 #include "dao/browser/strings/grit/dao_strings.h"
+#include "dao/browser/ui/views/dao_address_bar_view.h"
 #include "dao/browser/ui/views/dao_colors.h"
 #include "dao/browser/ui/views/dao_control_center_popup.h"
 #include "dao/browser/ui/views/dao_lucide_icons.h"
@@ -15,6 +16,7 @@
 #include "ui/gfx/canvas.h"
 #include "ui/gfx/geometry/rect_f.h"
 #include "ui/views/background.h"
+#include "ui/views/view_utils.h"
 
 namespace dao {
 
@@ -110,7 +112,7 @@ void DaoControlCenterButton::OnClicked() {
     gfx::Point top_right(
         button_bounds_in_bv.right() - bv_bounds.x(),
         button_bounds_in_bv.bottom() - bv_bounds.y() + 4);
-    popup->ShowAt(top_right);
+    popup->ShowAt(top_right, views::AsViewClass<DaoAddressBarView>(parent()));
   }
 }
 

@@ -28,6 +28,7 @@ class Background;
 
 namespace dao {
 
+class DaoAddressBarView;
 class DaoControlCenterExtensionsSection;
 class DaoControlCenterUtilitySection;
 class DaoControlCenterQrView;
@@ -49,7 +50,8 @@ class DaoControlCenterPopup : public views::View,
   DaoControlCenterPopup& operator=(const DaoControlCenterPopup&) = delete;
   ~DaoControlCenterPopup() override;
 
-  void ShowAt(const gfx::Point& anchor_bottom_right);
+  void ShowAt(const gfx::Point& anchor_bottom_right,
+              DaoAddressBarView* address_bar = nullptr);
   void Hide();
 
   // Show the QR code sub-panel.

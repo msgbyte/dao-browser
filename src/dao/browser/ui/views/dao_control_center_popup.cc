@@ -7,6 +7,7 @@
 #include "build/build_config.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
+#include "chrome/browser/ui/views/frame/browser_view.h"
 #include "content/public/browser/web_contents.h"
 #include "dao/browser/ui/views/dao_colors.h"
 #include "dao/browser/ui/views/dao_native_util_mac.h"
@@ -28,7 +29,6 @@
 
 #if BUILDFLAG(IS_MAC)
 #include "base/strings/utf_string_conversions.h"
-#include "chrome/browser/ui/views/frame/browser_view.h"
 #include "dao/browser/ui/views/dao_native_share_mac.h"
 #include "ui/views/widget/widget.h"
 #endif
@@ -147,9 +147,7 @@ DaoControlCenterPopup::DaoControlCenterPopup(BrowserWindowInterface* browser)
   extensions_tile_layout->set_cross_axis_alignment(
       views::BoxLayout::CrossAxisAlignment::kStretch);
   extensions_section_ = extensions_tile_->AddChildView(
-      std::make_unique<DaoControlCenterExtensionsSection>(
-          browser_,
-          DaoControlCenterExtensionsSection::ActionsPlacement::kHeader));
+      std::make_unique<DaoControlCenterExtensionsSection>(browser_));
 
   // Utility tiles
   utility_section_ = main_panel_->AddChildView(
@@ -215,7 +213,8 @@ DaoControlCenterPopup::~DaoControlCenterPopup() {
   }
 }
 
-void DaoControlCenterPopup::ShowAt(const gfx::Point& anchor_bottom_right) {
+void DaoControlCenterPopup::ShowAt(const gfx::Point& anchor_bottom_right,
+                                   DaoAddressBarView* address_bar) {
   anchor_ = anchor_bottom_right;
   ShowMainPanel();
 
@@ -238,9 +237,12 @@ void DaoControlCenterPopup::ShowAt(const gfx::Point& anchor_bottom_right) {
     BlockWebContentNativeEvents(web_contents);
   }
 
-  if (extensions_section_) {
-    extensions_section_->Refresh();
+  if (!address_bar) {
+    if (auto* view = BrowserView::GetBrowserViewForBrowser(browser_)) {
+      address_bar = view->dao_address_bar();
+    }
   }
+  extensions_section_->Refresh(address_bar);
 
   content::WebContentsObserver::Observe(web_contents);
 }

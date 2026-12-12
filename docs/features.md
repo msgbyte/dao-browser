@@ -1485,10 +1485,12 @@ macOS-style floating control center panel bundling extensions and utilities.
   The main panel is a 16px-radius frosted card with a hairline border holding
   rounded tiles in a macOS Control Center layout; the QR and More sub-panels
   replace the tiles inside the same card
-- **DaoControlCenterExtensionsSection** — Extensions tile: a localized
-  Extensions header keeps Add and Manage visible at its trailing edge, and
-  extension icons wrap onto extra rows of eight instead of pushing items out of
-  view. Mini Dao's site center reuses the same titled, wrapping extension tile
+- **DaoControlCenterExtensionsSection** — The Extensions tile shows actions
+  missing from the address bar that opened it, including pinned actions beyond
+  the five visible slots. Icons sit between the localized title and Add and
+  Manage when they fit, then wrap below the header in rows of eight. When all
+  actions are visible in the address bar, only the header remains. Mini Dao's
+  site center uses the same layout and shows every extension action.
 - **DaoControlCenterUtilitySection** — Utility tiles: wide Dark Mode and
   High Performance Mode tiles show a localized On / Off status line, fill their
   icon badges with the Dao accent while active, and expose toggle state to

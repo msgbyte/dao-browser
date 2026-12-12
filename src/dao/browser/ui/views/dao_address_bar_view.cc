@@ -753,6 +753,12 @@ views::View* DaoAddressBarView::control_center_button() const {
   return control_center_button_;
 }
 
+bool DaoAddressBarView::IsExtensionVisible(
+    const std::string& extension_id) const {
+  auto* button = pinned_extensions_->GetButtonForExtension(extension_id);
+  return button && !button->GetVisibleBounds().IsEmpty();
+}
+
 gfx::Size DaoAddressBarView::CalculatePreferredSize(
     const views::SizeBounds& available_size) const {
   return gfx::Size(0, kBarHeight);

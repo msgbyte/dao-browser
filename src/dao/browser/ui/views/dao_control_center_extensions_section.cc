@@ -14,10 +14,10 @@
 #include "chrome/browser/extensions/extension_view_host_factory.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
-#include "chrome/browser/ui/navigator/browser_navigator.h"
-#include "chrome/browser/ui/navigator/browser_navigator_params.h"
 #include "chrome/browser/ui/extensions/extension_popup_types.h"
 #include "chrome/browser/ui/extensions/extension_side_panel_utils.h"
+#include "chrome/browser/ui/navigator/browser_navigator.h"
+#include "chrome/browser/ui/navigator/browser_navigator_params.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/toolbar/toolbar_actions_model.h"
 #include "chrome/browser/ui/views/extensions/extension_popup.h"
@@ -43,15 +43,12 @@
 #include "ui/views/background.h"
 #include "ui/views/controls/button/button.h"
 #include "ui/views/controls/button/image_button.h"
-#include "ui/views/controls/button/label_button.h"
 #include "ui/views/controls/label.h"
 #include "ui/views/controls/menu/menu_item_view.h"
 #include "ui/views/controls/menu/menu_model_adapter.h"
 #include "ui/views/controls/menu/menu_runner.h"
 #include "ui/views/layout/box_layout.h"
-#include "ui/views/layout/fill_layout.h"
-#include "ui/views/layout/flex_layout.h"
-#include "ui/views/layout/flex_layout_types.h"
+#include "ui/views/view_utils.h"
 
 namespace dao {
 
@@ -62,7 +59,6 @@ constexpr int kExtIconPadding = 8;
 constexpr int kExtGridItemSize = kExtIconSize + kExtIconPadding * 2;
 constexpr int kExtBtnRadius = 8;
 
-// Header layout used with ActionsPlacement::kHeader.
 constexpr int kHeaderTitleInsetLeft = 6;
 constexpr int kHeaderTitleFontSize = 11;
 constexpr int kHeaderActionSize = 22;
@@ -70,22 +66,12 @@ constexpr int kHeaderActionIconSize = 14;
 constexpr int kHeaderActionRadius = 6;
 constexpr int kHeaderActionSpacing = 2;
 constexpr int kHeaderToGridSpacing = 2;
-
-struct ActionButtonStyle {
-  int size;
-  int icon_size;
-  int corner_radius;
-  SkColor (*icon_color)();
-};
-
-constexpr ActionButtonStyle kGridActionButtonStyle = {
-    kExtGridItemSize, kExtIconSize, kExtBtnRadius, &ControlCenterIconMuted};
-constexpr ActionButtonStyle kHeaderActionButtonStyle = {
-    kHeaderActionSize, kHeaderActionIconSize, kHeaderActionRadius,
-    &ControlCenterTileSubtitleColor};
+constexpr int kInlineGap = 8;
 
 // An ImageButton that shows a rounded-rect hover highlight.
 class ExtIconButton : public views::ImageButton {
+  METADATA_HEADER(ExtIconButton, views::ImageButton)
+
  public:
   ExtIconButton(PressedCallback callback) : ImageButton(std::move(callback)) {}
 
@@ -103,21 +89,24 @@ class ExtIconButton : public views::ImageButton {
   }
 };
 
+BEGIN_METADATA(ExtIconButton)
+END_METADATA
+
 // An action button that draws a Lucide icon and has hover highlight.
-class GridActionButton : public views::Button {
+class HeaderActionButton : public views::Button {
+  METADATA_HEADER(HeaderActionButton, views::Button)
+
  public:
-  GridActionButton(LucideIcon icon,
-                   const ActionButtonStyle& style,
-                   PressedCallback callback)
-      : Button(std::move(callback)), icon_(icon), style_(style) {
-    SetPreferredSize(gfx::Size(style_.size, style_.size));
+  HeaderActionButton(LucideIcon icon, PressedCallback callback)
+      : Button(std::move(callback)), icon_(icon) {
+    SetPreferredSize(gfx::Size(kHeaderActionSize, kHeaderActionSize));
     SetInstallFocusRingOnFocus(false);
   }
 
   void OnMouseEntered(const ui::MouseEvent& event) override {
     Button::OnMouseEntered(event);
     SetBackground(views::CreateRoundedRectBackground(SuggestionHover(),
-                                                     style_.corner_radius));
+                                                     kHeaderActionRadius));
     SchedulePaint();
   }
 
@@ -128,72 +117,18 @@ class GridActionButton : public views::Button {
   }
 
   void PaintButtonContents(gfx::Canvas* canvas) override {
-    float icon_size = static_cast<float>(style_.icon_size);
+    float icon_size = static_cast<float>(kHeaderActionIconSize);
     float ox = (width() - icon_size) / 2.0f;
     float oy = (height() - icon_size) / 2.0f;
     DrawLucideIcon(canvas, icon_, gfx::RectF(ox, oy, icon_size, icon_size),
-                   style_.icon_color());
+                   ControlCenterTileSubtitleColor());
   }
 
  private:
   LucideIcon icon_;
-  ActionButtonStyle style_;
 };
 
-// Lays out equally sized cells left to right, wrapping to a new row when the
-// next cell would overflow the available width.
-class WrappingGridView : public views::View {
-  METADATA_HEADER(WrappingGridView, views::View)
-
- public:
-  explicit WrappingGridView(int cell_size) : cell_size_(cell_size) {}
-
-  gfx::Size CalculatePreferredSize(
-      const views::SizeBounds& available_size) const override {
-    const int count = GetVisibleChildCount();
-    if (count == 0) {
-      return gfx::Size();
-    }
-    const int columns = available_size.width().is_bounded()
-                            ? GetColumnCount(available_size.width().value())
-                            : count;
-    const int rows = (count + columns - 1) / columns;
-    return gfx::Size(std::min(count, columns) * cell_size_,
-                     rows * cell_size_);
-  }
-
-  void Layout(PassKey) override {
-    const int columns = GetColumnCount(width());
-    int index = 0;
-    for (views::View* child : children()) {
-      if (!child->GetVisible()) {
-        continue;
-      }
-      child->SetBounds((index % columns) * cell_size_,
-                       (index / columns) * cell_size_, cell_size_, cell_size_);
-      ++index;
-    }
-  }
-
- private:
-  int GetColumnCount(int width) const {
-    return std::max(1, width / cell_size_);
-  }
-
-  int GetVisibleChildCount() const {
-    int count = 0;
-    for (const views::View* child : children()) {
-      if (child->GetVisible()) {
-        ++count;
-      }
-    }
-    return count;
-  }
-
-  const int cell_size_;
-};
-
-BEGIN_METADATA(WrappingGridView)
+BEGIN_METADATA(HeaderActionButton)
 END_METADATA
 
 }  // namespace
@@ -203,61 +138,22 @@ END_METADATA
 
 DaoControlCenterExtensionsSection::DaoControlCenterExtensionsSection(
     BrowserWindowInterface* browser,
-    ActionsPlacement actions_placement,
     base::RepeatingClosure close_host_callback,
     base::RepeatingCallback<views::View*()> anchor_view_callback)
     : browser_(browser),
-      actions_placement_(actions_placement),
       close_host_callback_(std::move(close_host_callback)),
       anchor_view_callback_(std::move(anchor_view_callback)) {
-  if (actions_placement_ == ActionsPlacement::kHeader) {
-    auto* layout = SetLayoutManager(std::make_unique<views::BoxLayout>(
-        views::BoxLayout::Orientation::kVertical, gfx::Insets(),
-        kHeaderToGridSpacing));
-    layout->set_cross_axis_alignment(
-        views::BoxLayout::CrossAxisAlignment::kStretch);
-
-    // Header: title on the left, Add / Manage shortcuts on the right.
-    auto* header = AddChildView(std::make_unique<views::View>());
-    auto* header_layout =
-        header->SetLayoutManager(std::make_unique<views::BoxLayout>(
-            views::BoxLayout::Orientation::kHorizontal,
-            gfx::Insets::TLBR(0, kHeaderTitleInsetLeft, 0, 0),
-            kHeaderActionSpacing));
-    header_layout->set_cross_axis_alignment(
-        views::BoxLayout::CrossAxisAlignment::kCenter);
-
-    header_title_ = header->AddChildView(std::make_unique<views::Label>(
-        l10n_util::GetStringUTF16(IDS_DAO_CONTROL_CENTER_EXTENSIONS)));
-    header_title_->SetFontList(
-        gfx::FontList({"system-ui"}, gfx::Font::NORMAL, kHeaderTitleFontSize,
-                      gfx::Font::Weight::SEMIBOLD));
-    header_title_->SetHorizontalAlignment(gfx::ALIGN_LEFT);
-    header_title_->SetElideBehavior(gfx::ELIDE_TAIL);
-    header_title_->SetSkipSubpixelRenderingOpacityCheck(true);
-    header_layout->SetFlexForView(header_title_.get(), 1);
-    AddActionButtons(header);
-
-    grid_ =
-        AddChildView(std::make_unique<WrappingGridView>(kExtGridItemSize));
-    ApplyTheme();
-  } else {
-    auto* layout = SetLayoutManager(std::make_unique<views::BoxLayout>(
-        views::BoxLayout::Orientation::kVertical, gfx::Insets::VH(4, 0), 4));
-    layout->set_cross_axis_alignment(
-        views::BoxLayout::CrossAxisAlignment::kStretch);
-
-    // Single row of extension icons followed by the Add / Manage buttons.
-    grid_ = AddChildView(std::make_unique<views::View>());
-    auto* grid_layout =
-        grid_->SetLayoutManager(std::make_unique<views::FlexLayout>());
-    grid_layout->SetOrientation(views::LayoutOrientation::kHorizontal);
-    grid_layout->SetDefault(
-        views::kFlexBehaviorKey,
-        views::FlexSpecification(views::MinimumFlexSizeRule::kPreferred,
-                                 views::MaximumFlexSizeRule::kPreferred,
-                                 /*adjust_height_for_width=*/true));
-  }
+  SetLayoutManager(std::make_unique<views::DelegatingLayoutManager>(this));
+  header_title_ = AddChildView(std::make_unique<views::Label>(
+      l10n_util::GetStringUTF16(IDS_DAO_CONTROL_CENTER_EXTENSIONS)));
+  header_title_->SetFontList(gfx::FontList({"system-ui"}, gfx::Font::NORMAL,
+                                           kHeaderTitleFontSize,
+                                           gfx::Font::Weight::SEMIBOLD));
+  header_title_->SetHorizontalAlignment(gfx::ALIGN_LEFT);
+  header_title_->SetElideBehavior(gfx::ELIDE_TAIL);
+  header_title_->SetSkipSubpixelRenderingOpacityCheck(true);
+  AddActionButtons();
+  ApplyTheme();
 
   // Observe toolbar model for changes
   auto* profile = browser_->GetProfile();
@@ -273,7 +169,11 @@ DaoControlCenterExtensionsSection::DaoControlCenterExtensionsSection(
 DaoControlCenterExtensionsSection::~DaoControlCenterExtensionsSection() =
     default;
 
-void DaoControlCenterExtensionsSection::Refresh() {
+void DaoControlCenterExtensionsSection::Refresh(
+    DaoAddressBarView* address_bar) {
+  // Split panes share a popup but each has its own address bar.
+  address_bar_.SetView(address_bar);
+  InvalidateLayout();
   if (grid_dirty_) {
     RebuildGrid();
     return;
@@ -281,10 +181,76 @@ void DaoControlCenterExtensionsSection::Refresh() {
   UpdateAllButtonIcons();
 }
 
-void DaoControlCenterExtensionsSection::ApplyTheme() {
-  if (header_title_) {
-    header_title_->SetEnabledColor(ControlCenterTileSubtitleColor());
+views::ProposedLayout
+DaoControlCenterExtensionsSection::CalculateProposedLayout(
+    const views::SizeBounds& size_bounds) const {
+  views::ProposedLayout layout;
+  const auto* bar = views::AsViewClass<DaoAddressBarView>(address_bar_.view());
+  int count = 0;
+  for (const auto& [id, button] : id_to_button_) {
+    // A pinned action can overflow the toolbar. Keep it accessible here.
+    const bool visible = !bar || !bar->IsExtensionVisible(id);
+    layout.child_layouts.push_back(
+        {.child_view = button.get(), .visible = visible});
+    if (visible) {
+      ++count;
+    }
   }
+
+  const gfx::Size title = header_title_->GetPreferredSize();
+  const gfx::Size actions = header_actions_->GetPreferredSize();
+  const int title_end = kHeaderTitleInsetLeft + title.width();
+  const int icons_width = count * kExtGridItemSize;
+  const int header_width = title_end + kHeaderActionSpacing + actions.width();
+  const int width =
+      size_bounds.width().value_or(std::max(header_width, icons_width));
+  const int actions_x = std::max(0, width - actions.width());
+
+  // Center a short row between the localized title and the two shortcuts.
+  // When it does not fit, give the icons the full width below the header.
+  const bool inline_icons =
+      count > 0 && title_end + 2 * kInlineGap + icons_width <= actions_x;
+  const int header_height = std::max(
+      {title.height(), actions.height(), inline_icons ? kExtGridItemSize : 0});
+  const int columns = std::max(1, width / kExtGridItemSize);
+  const int icons_x =
+      inline_icons ? (title_end + actions_x - icons_width) / 2 : 0;
+  const int icons_y = inline_icons ? (header_height - kExtGridItemSize) / 2
+                                   : header_height + kHeaderToGridSpacing;
+  int index = 0;
+  for (auto& child : layout.child_layouts) {
+    if (child.visible) {
+      child.bounds = gfx::Rect(icons_x + (index % columns) * kExtGridItemSize,
+                               icons_y + (index / columns) * kExtGridItemSize,
+                               kExtGridItemSize, kExtGridItemSize);
+      ++index;
+    }
+  }
+
+  const int title_width =
+      std::clamp(actions_x - kHeaderActionSpacing - kHeaderTitleInsetLeft, 0,
+                 title.width());
+  layout.child_layouts.push_back(
+      {.child_view = header_title_.get(),
+       .visible = true,
+       .bounds = gfx::Rect(kHeaderTitleInsetLeft,
+                           (header_height - title.height()) / 2, title_width,
+                           title.height())});
+  layout.child_layouts.push_back(
+      {.child_view = header_actions_.get(),
+       .visible = true,
+       .bounds = gfx::Rect(actions_x, (header_height - actions.height()) / 2,
+                           actions.width(), actions.height())});
+  const int rows = (count + columns - 1) / columns;
+  const int height = inline_icons || count == 0
+                         ? header_height
+                         : icons_y + rows * kExtGridItemSize;
+  layout.host_size = gfx::Size(width, height);
+  return layout;
+}
+
+void DaoControlCenterExtensionsSection::ApplyTheme() {
+  header_title_->SetEnabledColor(ControlCenterTileSubtitleColor());
 }
 
 void DaoControlCenterExtensionsSection::OnToolbarActionAdded(
@@ -317,13 +283,16 @@ void DaoControlCenterExtensionsSection::OnToolbarModelInitialized() {
 }
 
 void DaoControlCenterExtensionsSection::OnToolbarPinnedActionsChanged() {
-  grid_dirty_ = true;
+  // Keep the context menu's source button alive when pinning from the tile.
+  InvalidateLayout();
 }
 
 void DaoControlCenterExtensionsSection::RebuildGrid() {
-  grid_->RemoveAllChildViews();
-  button_to_extension_id_.clear();
   id_to_button_.clear();
+  for (const auto& [button, id] : button_to_extension_id_) {
+    RemoveChildViewT(button);
+  }
+  button_to_extension_id_.clear();
   icon_factories_.clear();
   grid_dirty_ = false;
 
@@ -362,48 +331,42 @@ void DaoControlCenterExtensionsSection::RebuildGrid() {
     btn->SetTooltipText(name);
     btn->set_context_menu_controller(this);
 
-    views::View* btn_raw = btn.release();
-    views::ImageButton* btn_ptr =
-        static_cast<views::ImageButton*>(grid_->AddChildView(btn_raw));
+    // Keep Add and Manage last in the keyboard traversal order.
+    auto* btn_ptr = AddChildViewAt(std::move(btn), children().size() - 1);
     button_to_extension_id_[btn_ptr] = ext_id;
     id_to_button_[ext_id] = btn_ptr;
-  }
-
-  // The header placement keeps its Add / Manage buttons outside the grid.
-  if (actions_placement_ == ActionsPlacement::kGrid) {
-    AddActionButtons(grid_);
   }
 
   InvalidateLayout();
 }
 
-void DaoControlCenterExtensionsSection::AddActionButtons(views::View* parent) {
-  const ActionButtonStyle& style =
-      actions_placement_ == ActionsPlacement::kHeader
-          ? kHeaderActionButtonStyle
-          : kGridActionButtonStyle;
+void DaoControlCenterExtensionsSection::AddActionButtons() {
+  header_actions_ = AddChildView(std::make_unique<views::View>());
+  header_actions_->SetLayoutManager(std::make_unique<views::BoxLayout>(
+      views::BoxLayout::Orientation::kHorizontal, gfx::Insets(),
+      kHeaderActionSpacing));
 
   // "Add" action button.
-  auto add_btn = std::make_unique<GridActionButton>(
-      LucideIcon::kPlus, style,
+  auto add_btn = std::make_unique<HeaderActionButton>(
+      LucideIcon::kPlus,
       base::BindRepeating(&DaoControlCenterExtensionsSection::OnAddClicked,
                           base::Unretained(this)));
   std::u16string add_label =
       l10n_util::GetStringUTF16(IDS_DAO_CONTROL_CENTER_ADD_EXTENSION);
   add_btn->SetAccessibleName(add_label);
   add_btn->SetTooltipText(add_label);
-  parent->AddChildView(static_cast<views::View*>(add_btn.release()));
+  header_actions_->AddChildView(std::move(add_btn));
 
   // "Manage" action button.
-  auto manage_btn = std::make_unique<GridActionButton>(
-      LucideIcon::kSettings, style,
+  auto manage_btn = std::make_unique<HeaderActionButton>(
+      LucideIcon::kSettings,
       base::BindRepeating(&DaoControlCenterExtensionsSection::OnManageClicked,
                           base::Unretained(this)));
   std::u16string manage_label =
       l10n_util::GetStringUTF16(IDS_DAO_CONTROL_CENTER_MANAGE_EXTENSIONS);
   manage_btn->SetAccessibleName(manage_label);
   manage_btn->SetTooltipText(manage_label);
-  parent->AddChildView(static_cast<views::View*>(manage_btn.release()));
+  header_actions_->AddChildView(std::move(manage_btn));
 }
 
 gfx::ImageSkia DaoControlCenterExtensionsSection::GetIconForExtension(
@@ -492,14 +455,11 @@ views::View* DaoControlCenterExtensionsSection::GetExtensionPopupAnchor(
       return anchor;
     }
   }
-  if (browser_view && browser_view->dao_address_bar()) {
-    if (views::View* anchor =
-            browser_view->dao_address_bar()->control_center_button()) {
-      return anchor;
-    }
-    return browser_view->dao_address_bar();
+  auto* bar = views::AsViewClass<DaoAddressBarView>(address_bar_.view());
+  if (!bar && browser_view) {
+    bar = browser_view->dao_address_bar();
   }
-  return nullptr;
+  return bar ? bar->control_center_button() : nullptr;
 }
 
 void DaoControlCenterExtensionsSection::OnExtensionClicked(

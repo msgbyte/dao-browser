@@ -94,6 +94,8 @@ class DaoAddressBarView : public views::View,
   // Returns the control center button for popup anchoring.
   views::View* control_center_button() const;
 
+  bool IsExtensionVisible(const std::string& extension_id) const;
+
   // Returns the URL pill bounds in address bar coordinates.
   gfx::Rect url_container_bounds() const;
 
