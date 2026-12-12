@@ -5838,6 +5838,18 @@ IN_PROC_BROWSER_TEST_F(DaoCommandBarBrowserTest,
 
 IN_PROC_BROWSER_TEST_F(DaoCommandBarBrowserTest,
                        DeletingPathKeepsTypedUrlAheadOfSameOriginCompletion) {
+  // Deleting the path navigates to the origin, which needs a valid page.
+  embedded_test_server()->RegisterRequestHandler(base::BindRepeating(
+      [](const net::test_server::HttpRequest& request)
+          -> std::unique_ptr<net::test_server::HttpResponse> {
+        if (request.relative_url != "/") {
+          return nullptr;
+        }
+        auto response = std::make_unique<net::test_server::BasicHttpResponse>();
+        response->set_content_type("text/html");
+        response->set_content("<title>Home</title>");
+        return response;
+      }));
   ASSERT_TRUE(embedded_test_server()->Start());
   const GURL base_url = embedded_test_server()->GetURL("/");
   const GURL subpage_url = embedded_test_server()->GetURL("/title1.html");
@@ -5862,7 +5874,7 @@ IN_PROC_BROWSER_TEST_F(DaoCommandBarBrowserTest,
   ASSERT_EQ(base_text, bar->GetUserInputTextForTesting());
 
   AutocompleteMatch completion(nullptr, 1500, false,
-                               AutocompleteMatchType::HISTORY_URL);
+                               AutocompleteMatchType::kHistoryUrl);
   completion.allowed_to_be_default_match = true;
   completion.destination_url = subpage_url;
   completion.fill_into_edit = subpage_text;
