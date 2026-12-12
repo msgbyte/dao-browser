@@ -888,6 +888,8 @@ The stack includes: **LLM tool calling**, **long-term memory** (SQLite + FTS5), 
   height instead of overlapping later sections. Search filters the table of
   contents to matching sections, clears hidden selection on zero results, and
   restores the captured pre-search scroll position without top-level routing
+- Settings cards align to the same edges and fit the available content column
+  on both sides of the navigation breakpoint.
 - At widths up to 760px, the table of contents scrolls horizontally. After a
   search, its arrow keys move between visible sections.
 - Selecting a section in the table of contents updates the URL hash and leaves

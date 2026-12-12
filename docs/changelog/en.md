@@ -5,6 +5,7 @@
 ### [Unreleased] Unreleased
 
 - On Windows, the Dao Lite guide now shows how to preserve Chinese and other non-ASCII text in task titles and summaries when sending scripts from PowerShell.
+- The Local agent collaboration card now lines up with the other Settings cards, and the cards fit the content column in narrow windows.
 
 ### [1.0.150] - 2026-12-05
 

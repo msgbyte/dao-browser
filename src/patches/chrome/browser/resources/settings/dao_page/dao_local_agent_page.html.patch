@@ -236,7 +236,7 @@ index 0000000000..0000000001
 +  }
 +</style>
 +<settings-section page-title="$i18n{daoLocalAgentCollaborationTitle}"
-+    section="localAgents">
++    section="localAgents" class="cr-centered-card-container">
 +  <template is="dom-if" if="[[daoMcpSupported_]]">
 +    <div class="dao-mcp-settings">
 +      <settings-toggle-button id="daoMcpServerEnabled"

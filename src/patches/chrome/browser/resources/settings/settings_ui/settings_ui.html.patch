@@ -2,7 +2,7 @@ diff --git a/chrome/browser/resources/settings/settings_ui/settings_ui.html b/ch
 index a68016664b58..ab7fdd002ec6 100644
 --- a/chrome/browser/resources/settings/settings_ui/settings_ui.html
 +++ b/chrome/browser/resources/settings/settings_ui/settings_ui.html
-@@ -1,136 +1,162 @@
+@@ -1,136 +1,163 @@
      <style include="cr-page-host-style cr-scrollable settings-shared">
        :host {
 -        display: flex;
@@ -146,6 +146,7 @@ index a68016664b58..ab7fdd002ec6 100644
 -        overscroll-behavior: contain;
 -        width: var(--settings-menu-width);
 +      #main {
++        --cr-centered-card-min-width: min(550px, 100%);
 +        display: block;
 +        margin: 0 auto;
 +        max-width: var(--dao-settings-content-width);

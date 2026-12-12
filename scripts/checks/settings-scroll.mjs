@@ -93,6 +93,25 @@ try {
   await until(() => ui('return !!index?.$?.viewManager;'), 'Settings overview');
   await settle();
 
+  for (const width of [1280, 761, 760, 600, 500]) {
+    await resize(width);
+    await settle();
+    const {local, people, column} = await ui(`
+      const localPage = main.shadowRoot.querySelector('settings-dao-local-agent-page');
+      const peoplePage = main.shadowRoot.querySelector('settings-people-page-index')
+          .shadowRoot.querySelector('settings-people-page');
+      const card = page => page.shadowRoot.querySelector('settings-section')
+          .shadowRoot.getElementById('card').getBoundingClientRect().toJSON();
+      return {local: card(localPage), people: card(peoplePage),
+        column: main.getBoundingClientRect().toJSON()};
+    `);
+    assert.equal(local.left, people.left, `Left edges must align at ${width}px`);
+    assert.equal(local.right, people.right, `Right edges must align at ${width}px`);
+    assert(local.width > 0 && local.left >= column.left && local.right <= column.right,
+        `Cards must fit the settings column at ${width}px`);
+  }
+  console.log('PASS: settings cards align and fit the content column');
+
   for (const width of [760, 600]) {
     await resize(width);
     await settle();
