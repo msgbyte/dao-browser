@@ -4,6 +4,8 @@
 
 ### [Unreleased] Unreleased
 
+### [1.0.151] - 2026-12-14
+
 - Dao can refine your Home page through several edits, check for layout problems, and publish the finished version in one go. If Dao needs a screenshot, you can review the exact image before sharing it with your AI model.
 - Pick part of your Home page to help Dao find the right component. The selection stays with that message and is left out of later conversation summaries. Dao can also keep your design preferences with the page for future edits.
 - You can see which websites Home can read and disconnect them individually. When you ask Dao to reconnect a site, the original Home tab shows how much data it can read. Once you approve a site, Dao won't ask again for that draft.
