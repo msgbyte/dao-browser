@@ -1021,7 +1021,10 @@ The stack includes: **LLM tool calling**, **long-term memory** (SQLite + FTS5), 
   authenticated local endpoint and works with MCP disabled; it does not start
   the built-in Agent or make a browser-side model call. Local files live only
   in fresh, owner-private system temporary workspaces, with an explicit
-  workspace path required for later commands. Binary assets keep their bytes;
+  workspace path required for later commands. The empty checkout includes
+  the same design notes, preferences, and component map used by the built-in
+  Agent. External agents keep one workspace through successive edits and
+  review the cumulative diff before publication. Binary assets keep their bytes;
   complete snapshots include additions and removals and retain the existing
   500-file/20-MiB limits. Unsafe paths, links, unexpected development artifacts,
   local changes after preview, and stale published bases fail without replacing
@@ -1075,11 +1078,13 @@ The stack includes: **LLM tool calling**, **long-term memory** (SQLite + FTS5), 
   can pull a fresh temporary checkout and compare/reapply local edits without
   retrying the unknown operation. Unreferenced temporary snapshots are pruned.
   Screenshot failures report a separate result without losing a valid preview.
-- **Existing Agent integration** — The two empty-state actions open the
-  existing right-side Agent. **Edit with Dao** binds its first turn to the
+- **Existing Agent integration** — Both creation actions on an empty Home open
+  the existing right-side Agent. **Edit with Dao** binds its first turn to the
   clicked Home document and displayed revision. Before contacting the model,
   the Agent reads that revision's manifest, file list, and entry file through
-  its enabled Home tools. Immediately before sending the excerpts, it checks
+  its enabled Home tools. If present, it also reads bounded excerpts from
+  `dao/design.md` and `dao/preferences.json` at that revision. These are
+  untrusted project data. Immediately before sending the excerpts, it checks
   that the original document, revision, and read permissions are still valid.
   Editing, retrying, or regenerating that first message rereads the same revision.
   Chat history stores the reference without the source excerpts.
@@ -1116,25 +1121,48 @@ The stack includes: **LLM tool calling**, **long-term memory** (SQLite + FTS5), 
   The Agent tool settings expose the complete Home group, including asset
   import, so the group or individual Home tools can be disabled with the shared
   tool policy.
-  `home_preview` loads the exact immutable draft in a temporary untrusted
-  sandbox; both regular and permission-expanding Agent publication paths
-  require that draft's in-memory success receipt.
-  Existing-project edits must list and read every target file first. Focused
-  changes use exact V4A hunks, while whole-file rewrites use the atomic
-  `home_replace_files` tool, which puts all related full-file replacements in
-  one atomic draft instead of deleting and re-adding paths. Both
-  routes create an unpublished validated draft and retain the same preview and
-  publication gates.
-  The Agent composer's DOM-context and element-screenshot pickers also work on
-  the active Home document. A narrowly scoped legacy UI session may capture
-  that exact `dao://home` target. While picking, the trusted host temporarily
+- **Iterative Agent editing** — During an ordinary turn, the Agent reads the
+  files it will change. A focused V4A patch, atomic `home_replace_files`
+  rewrite, or asset addition creates a new immutable snapshot. Passing
+  `parent_draft_id` starts from a draft owned by the same turn and pinned
+  revision. Omitting it starts from the published base. `home_read_draft`
+  reads a text file, and `home_diff` reports cumulative additions, changes,
+  deletions, and byte counts against that base. The Agent is instructed to
+  publish once after checking the final draft. Ending the turn releases its
+  unpublished drafts. History bootstrap retains its separate transaction.
+- **Preview and review** — `home_preview` loads the exact ordinary draft in
+  a temporary sandbox at the Home viewport size. The browser checks layout,
+  clipped and covered controls, node IDs, and source reads. `home_inspect`
+  retrieves the most recent successful report for that exact draft and turn.
+  The report contains counts and dimensions without page text or source data.
+  `home_screenshot` requests a separate visual check. Home displays the frozen
+  image for approval before the built-in Agent can receive it. Each request
+  needs approval. An approved image becomes part of the conversation.
+  Dismissal, timeout, and loss of the owner withhold the image. Publishing
+  requires a successful preview of the exact draft, including when expanding
+  source permissions. Child drafts need their own preview. Approving a new
+  source invalidates the previous preview and inspection for that draft.
+  Home keeps source approval and preview separate so that a preview cannot
+  span a change in access.
+- **Component selection** — The Agent composer's DOM-context and
+  element-screenshot pickers also work on the active Home document. A narrowly
+  scoped legacy UI session may capture that exact `dao://home` target. While
+  picking, the trusted host temporarily
   covers the generated-app iframe so pointer events never reach project code,
   then asks the fixed runtime to hit-test the pointer coordinates without
   dispatching a click. The cover is removed immediately after selection or
-  cancellation and is never installed during ordinary Home use. Selection
-  prefers a stable
-  `data-dao-node-id` and records it for `home_get_selected_element`; existing
-  projects without node IDs receive a bounded unique CSS locator instead.
+  cancellation and is never installed during ordinary Home use. A picked
+  child keeps its precise locator and can identify the nearest component with
+  a unique `data-dao-node-id`. The selection belongs to the initiating Home
+  document and revision. An explicit pick stays attached to the current
+  message across ordinary page clicks and changes of window focus. Home picks
+  are excluded from reusable selections, later turns and conversation summaries.
+  The browser checks the original tab and attachments again before sending.
+  Removing a Home pick during preparation cancels the send. Removing an
+  ordinary page selection leaves it out of the message.
+  `home_get_selected_element` returns the component ID
+  and, when available, its relative source file and optional symbol from
+  `dao/node-map.json`. Older projects can use the attached CSS locator.
   Selection suppresses the element's normal action and translates its bounds
   back into top-level screenshot coordinates. Other internal pages remain
   ineligible for browser automation.
@@ -1147,19 +1175,33 @@ The stack includes: **LLM tool calling**, **long-term memory** (SQLite + FTS5), 
   before preview. The approach is adapted from the MIT-licensed
   [OpenDesign director protocol](https://github.com/qiuyiwu1989-star/opendesign/blob/main/skill/SKILL.md)
   and is bundled locally; generation does not depend on a live third-party
-  design service.
+  design service. The built-in and external agents share versioned project
+  conventions for layout and style notes in `dao/design.md`, explicit durable
+  choices in `dao/preferences.json`, and stable IDs in `dao/node-map.json`.
+  The editing instructions exclude chat, browsing history, and live source
+  content from these files.
 - **Local project ownership** — `DaoHomeProjectService` stores validated text
   files, immutable published revisions, drafts, summaries, grants, rollback,
   and grant-free JSON export/import under the Profile. A secondary trusted menu
   exposes summary-first version history, a read-only source tree, and an
-  explicit older-version-to-current source diff. Export includes runtime
-  dependency guidance but excludes approvals, credentials, Agent data, and
+  explicit older-version-to-current source diff. **Authorized websites** lets
+  users review and disconnect individual sources. The built-in Agent requests
+  access only on the initiating Home document. Hiding or leaving that document
+  cancels the prompt. Reconnection shows the full result size and item limits.
+  The Agent waits for a decision, tests the approved source and previews the
+  draft again. Repeated requests for the same source on the same approved
+  draft reuse the decision. Unrelated edits can keep it disconnected.
+  Export includes runtime dependency guidance but excludes approvals, credentials, Agent data, and
   collected source content. A destructive trusted-menu reset requires explicit
   confirmation, then atomically returns Home to its initial empty state and
   deletes every project revision, temporary draft, connector grant, and local
-  diagnostic; a failed or stale reset leaves the published project unchanged.
-  Export/import round-trips the bounded immutable
-  revision history and its source files. After explicit confirmation, the
+  diagnostic along with external publication receipts. A failed or stale reset
+  leaves the published project unchanged.
+  Reset and import confirmations are bound to the displayed revision.
+  **Restore from backup** is available even on an empty Home. Full backups
+  include up to 100 versions and 100 MiB of source history. Above the limit,
+  users can explicitly export the current version alone as a standalone root.
+  Export errors do not trigger a download. After explicit confirmation, the
   imported draft must pass the same isolated preview as an Agent draft before
   it can create a new local head, and the imported project always remains
   disconnected. Import rejects a package whose declared current files differ

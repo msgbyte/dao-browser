@@ -4,6 +4,12 @@
 
 ### [Unreleased] Unreleased
 
+- Dao can refine your Home page through several edits, check for layout problems, and publish the finished version in one go. If Dao needs a screenshot, you can review the exact image before sharing it with your AI model.
+- Pick part of your Home page to help Dao find the right component. The selection stays with that message and is left out of later conversation summaries. Dao can also keep your design preferences with the page for future edits.
+- You can see which websites Home can read and disconnect them individually. When you ask Dao to reconnect a site, the original Home tab shows how much data it can read. Once you approve a site, Dao won't ask again for that draft.
+- If you remove a selected webpage element while Dao is preparing a message, it stays out of the message.
+- You can restore a backup from an empty Home and export just the current version when the full history is too large. Failed exports no longer download an unusable backup.
+- If Home changes while you’re confirming a reset or import, Dao keeps the newer version. Resetting Home also clears records of changes published by external agents.
 - Control Center now shows only extensions you can't already see in the address bar. When just a few remain, they fit on the same row as the Extensions heading.
 - On Windows, the Dao Lite guide now shows how to preserve Chinese and other non-ASCII text in task titles and summaries when sending scripts from PowerShell.
 - The Local agent collaboration card now lines up with the other Settings cards, and the cards fit the content column in narrow windows.
