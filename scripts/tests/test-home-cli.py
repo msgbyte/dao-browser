@@ -101,7 +101,7 @@ class HomeCliTest(unittest.TestCase):
             self.closed = True
             return {"ok": True}
         if method == "project.snapshot":
-            return {"ok": True, "revision": "revision-1", "digest": digest(self.files),
+            return {"ok": True, "revision": "revision-1" if self.files else "", "digest": digest(self.files),
                     "files": {key: base64.b64encode(value.encode()).decode()
                               for key, value in self.files.items()}}
         if method == "draft.stage":
@@ -134,6 +134,15 @@ class HomeCliTest(unittest.TestCase):
 
     def read_state(self, workspace):
         return json.loads((workspace / ".dao-home/state.json").read_text())
+
+    def test_empty_home_includes_editable_design_notes_and_source_mapping(self):
+        self.files = {}
+        project = self.pull() / "project"
+        self.assertTrue((project / "dao/design.md").is_file())
+        self.assertEqual({}, json.loads((project / "dao/preferences.json").read_text()))
+        nodes = json.loads((project / "dao/node-map.json").read_text())
+        self.assertEqual("index.html", nodes["main"]["file"])
+        self.assertIn('data-dao-node-id="main"', (project / "index.html").read_text())
 
     def test_clean_preserves_shared_session_until_explicitly_closed(self):
         first = self.pull()

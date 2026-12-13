@@ -420,7 +420,11 @@ base::DictValue Pull(HomeConnection& connection,
                "defer></script></body></html>"},
               {"src/styles.css",
                "body { margin: 0; font-family: system-ui, sans-serif; }\n"},
-              {"src/app.js", "'use strict';\n"}};
+              {"src/app.js", "'use strict';\n"},
+              {"dao/design.md", "# Design\n"},
+              {"dao/preferences.json", "{}\n"},
+              {"dao/node-map.json",
+               R"({"main":{"file":"index.html","symbol":"main"}})"}};
   }
   base::DictValue state;
   state.Set("token", String(session, "token"));
