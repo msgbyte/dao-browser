@@ -54,8 +54,7 @@ describe('installHomeElementPickerHitTest', () => {
     await Promise.resolve();
 
     expect(open).not.toHaveBeenCalled();
-    expect(call).toHaveBeenCalledWith(
-        'selection.set', {nodeId: 'feed-card'});
+    expect(call).toHaveBeenCalledWith('selection.set', {nodeId: ''});
     expect(postMessage).toHaveBeenCalledWith(
         expect.objectContaining({
           daoHomePicker: 1,
@@ -63,6 +62,7 @@ describe('installHomeElementPickerHitTest', () => {
           requestId: 'request-1',
           result: expect.objectContaining({
             status: 'selected',
+            nodeId: 'feed-card',
             locator: expect.objectContaining({
               css: 'a[data-dao-node-id="feed-card"]',
             }),
@@ -73,6 +73,38 @@ describe('installHomeElementPickerHitTest', () => {
     uninstallPicker();
     uninstallNavigation();
   });
+
+  it('returns the closest unique node with the pick and clears implicit selection',
+     async () => {
+       const call = vi.fn().mockResolvedValue({selected: true});
+       const uninstall = installHomeElementPickerHitTest(
+           {call} as unknown as GeneratedAppChannel);
+       const post = vi.spyOn(window.parent, 'postMessage').mockImplementation(() => {});
+       document.body.innerHTML = '<section data-dao-node-id="a">A</section>' +
+           '<section data-dao-node-id="b"><h2 id="heading">B</h2></section><p>C</p>';
+       const hit = vi.fn();
+       Object.defineProperty(document, 'elementFromPoint', {
+         configurable: true, value: hit,
+       });
+       try {
+         for (const selector of ['section', 'h2', 'p']) {
+           hit.mockReturnValue(document.querySelector(selector));
+           window.dispatchEvent(new MessageEvent('message', {
+             data: {daoHomePicker: 1, type: 'select', requestId: selector, x: 1, y: 2},
+             origin: 'dao://home', source: window.parent,
+           }));
+           await Promise.resolve();
+           await Promise.resolve();
+         }
+         expect(post.mock.calls[1]![0].result.locator.css).toBe('h2#heading');
+         expect(post.mock.calls.map(([msg]) => msg.result.nodeId))
+             .toEqual(['a', 'b', '']);
+         expect(call.mock.calls).toEqual(
+             Array(3).fill(['selection.set', {nodeId: ''}]));
+       } finally {
+         uninstall();
+       }
+     });
 
   it('builds a stable selector for an existing Home without node IDs', () => {
     const uninstallPicker = installHomeElementPickerHitTest(

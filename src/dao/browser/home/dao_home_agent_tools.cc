@@ -208,20 +208,40 @@ bool HasCurrentRevision(const base::DictValue& arguments,
   return revision && *revision == snapshot.revision;
 }
 
-bool CanRunWithoutPublishedProject(std::string_view name) {
-  return name == "home_apply_patch" || name == "home_preview" ||
-         name == "home_publish" || name == "home_request_source_access" ||
-         name == "home_request_bootstrap_sources" ||
-         name == "home_test_connector" || name == "home_get_bootstrap_brief";
+bool CreatesDraft(std::string_view name) {
+  return name == "home_apply_patch" || name == "home_replace_files" ||
+         name == "home_add_asset";
 }
 
-bool IsMutationTool(std::string_view name) {
-  return name == "home_apply_patch" || name == "home_replace_files" ||
-         name == "home_add_asset" || name == "home_preview" ||
-         name == "home_publish" || name == "home_rollback" ||
-         name == "home_request_source_access" ||
+bool ReadsOrdinaryDraft(std::string_view name) {
+  return name == "home_read_draft" || name == "home_diff" ||
+         name == "home_inspect" || name == "home_screenshot";
+}
+
+bool UsesDraft(std::string_view name) {
+  return ReadsOrdinaryDraft(name) || name == "home_preview" ||
+         name == "home_publish" || name == "home_test_connector" ||
+         name == "home_request_source_access";
+}
+
+bool CanRunWithoutPublishedProject(std::string_view name) {
+  return CreatesDraft(name) || UsesDraft(name) ||
          name == "home_request_bootstrap_sources" ||
-         name == "home_test_connector" || name == "home_get_bootstrap_brief";
+         name == "home_get_bootstrap_brief";
+}
+
+bool RequiresTurnAuthorization(std::string_view name) {
+  return CreatesDraft(name) || UsesDraft(name) || name == "home_rollback" ||
+         name == "home_request_bootstrap_sources" ||
+         name == "home_get_bootstrap_brief";
+}
+
+base::ListValue PathList(std::vector<std::string> paths) {
+  base::ListValue result;
+  for (std::string& path : paths) {
+    result.Append(std::move(path));
+  }
+  return result;
 }
 
 bool IsMutationAuthorized(
@@ -233,8 +253,9 @@ bool IsMutationAuthorized(
 
 }  // namespace
 
-DaoHomeAgentTools::DaoHomeAgentTools(DaoHomeProjectService* service)
-    : service_(service) {}
+DaoHomeAgentTools::DaoHomeAgentTools(DaoHomeProjectService* service,
+                                     HomeSelection selection)
+    : service_(service), selection_(std::move(selection)) {}
 
 DaoHomeAgentTools::~DaoHomeAgentTools() = default;
 
@@ -245,10 +266,12 @@ void DaoHomeAgentTools::SetConnectorRunner(ConnectorRunner connector_runner) {
 void DaoHomeAgentTools::Execute(std::string name,
                                 base::DictValue arguments,
                                 Callback callback) {
+  if (!test_turn_) {
+    test_turn_ = base::MakeRefCounted<DaoHomeMutationLease>();
+  }
   Execute(std::move(name), std::move(arguments),
-          base::MakeRefCounted<DaoHomeMutationLease>(),
-          base::MakeRefCounted<DaoHomeMutationLease>(),
-          base::BindRepeating([]() { return true; }), /*agent_turn_id=*/{},
+          base::MakeRefCounted<DaoHomeMutationLease>(test_turn_), test_turn_,
+          base::BindRepeating([]() { return true; }), "test-turn",
           std::move(callback));
 }
 
@@ -276,11 +299,51 @@ void DaoHomeAgentTools::ExecuteWithSnapshot(
     std::string agent_turn_id,
     Callback callback,
     HomeSnapshot snapshot) {
-  if (IsMutationTool(name) &&
-      !IsMutationAuthorized(authorization, owner_validator)) {
+  if (RequiresTurnAuthorization(name) &&
+      (agent_turn_id.empty() || !turn_authorization ||
+       !turn_authorization->IsValid() ||
+       !IsMutationAuthorized(authorization, owner_validator))) {
     std::move(callback).Run(
         ErrorValue(HomeError::kCancelled, "The active Dao Home turn changed."));
     return;
+  }
+  const bool bootstrap =
+      service_->HasActiveHistoryBootstrapForTurn(agent_turn_id);
+  auto owns_draft = [&](const std::string& id) {
+    const auto found = owned_drafts_.find(id);
+    return found != owned_drafts_.end() &&
+           found->second.turn_id == agent_turn_id &&
+           found->second.authorization == turn_authorization;
+  };
+  std::string parent_id;
+  if (arguments.contains("parent_draft_id")) {
+    const std::string* parent = arguments.FindString("parent_draft_id");
+    if (!CreatesDraft(name) || !parent || parent->empty()) {
+      std::move(callback).Run(InvalidArgument(
+          "Only Home edits accept a nonempty parent_draft_id."));
+      return;
+    }
+    if (bootstrap || !owns_draft(*parent)) {
+      std::move(callback).Run(ErrorValue(
+          HomeError::kInvalidDraft, "This turn does not own the parent draft."));
+      return;
+    }
+    parent_id = *parent;
+  }
+  if (UsesDraft(name) || name == "home_request_bootstrap_sources") {
+    const std::string* id = arguments.FindString("draft_id");
+    // Check ownership before bootstrap preparation can normalize draft files.
+    const bool allowed =
+        id && (bootstrap
+                   ? !ReadsOrdinaryDraft(name) &&
+                         service_->OwnsBootstrapDraft(agent_turn_id, *id)
+                   : name != "home_request_bootstrap_sources" &&
+                         owns_draft(*id));
+    if (!allowed) {
+      std::move(callback).Run(ErrorValue(
+          HomeError::kInvalidDraft, "This turn cannot use the Home draft."));
+      return;
+    }
   }
   if (name == "home_get_manifest") {
     base::DictValue result;
@@ -317,11 +380,8 @@ void DaoHomeAgentTools::ExecuteWithSnapshot(
                     ErrorValue(result.error(), "Unable to list Home files."));
                 return;
               }
-              base::ListValue files;
-              for (std::string& path : result.value()) {
-                files.Append(std::move(path));
-              }
-              std::move(callback).Run(base::Value(std::move(files)));
+              std::move(callback).Run(
+                  base::Value(PathList(std::move(result.value()))));
             },
             std::move(callback)));
     return;
@@ -354,6 +414,70 @@ void DaoHomeAgentTools::ExecuteWithSnapshot(
     return;
   }
 
+  if (name == "home_read_draft" || name == "home_diff") {
+    if (!HasCurrentRevision(arguments, snapshot)) {
+      std::move(callback).Run(ErrorValue(
+          HomeError::kStaleRevision, "The requested Home revision is stale."));
+      return;
+    }
+    const std::string& id = *arguments.FindString("draft_id");
+    auto reply = base::BindOnce(
+        [](Callback callback, scoped_refptr<DaoHomeMutationLease> authorization,
+           OwnerValidator owner_validator, base::Value value) {
+          if (!IsMutationAuthorized(authorization, owner_validator)) {
+            value = ErrorValue(HomeError::kCancelled,
+                               "The active Dao Home turn changed.");
+          }
+          std::move(callback).Run(std::move(value));
+        },
+        std::move(callback), authorization, owner_validator);
+    base::DictValue info;
+    info.Set("base_revision", snapshot.revision);
+    info.Set("draft_id", id);
+    if (name == "home_read_draft") {
+      const std::string* path = arguments.FindString("path");
+      if (!path) {
+        std::move(reply).Run(InvalidArgument("Missing Home draft file path."));
+        return;
+      }
+      info.Set("path", *path);
+      service_->ReadDraftText(
+          snapshot.revision, id, *path,
+          base::BindOnce(
+              [](Callback reply, base::DictValue info,
+                 base::expected<std::string, HomeError> result) {
+                if (!result.has_value()) {
+                  std::move(reply).Run(ErrorValue(
+                      result.error(), "Read a UTF-8 draft file up to 256 KiB."));
+                  return;
+                }
+                info.Set("contents", std::move(result.value()));
+                std::move(reply).Run(base::Value(std::move(info)));
+              },
+              std::move(reply), std::move(info)));
+      return;
+    }
+    service_->DiffDraft(
+        snapshot.revision, id,
+        base::BindOnce(
+            [](Callback reply, base::DictValue info,
+               base::expected<HomeDraftDiff, HomeError> result) {
+              if (!result.has_value()) {
+                std::move(reply).Run(ErrorValue(
+                    result.error(), "Unable to compare this Home draft."));
+                return;
+              }
+              info.Set("added", PathList(std::move(result->added)));
+              info.Set("modified", PathList(std::move(result->modified)));
+              info.Set("deleted", PathList(std::move(result->deleted)));
+              info.Set("before_bytes", result->before_bytes);
+              info.Set("after_bytes", result->after_bytes);
+              std::move(reply).Run(base::Value(std::move(info)));
+            },
+            std::move(reply), std::move(info)));
+    return;
+  }
+
   if (name == "home_get_diagnostics") {
     base::ListValue diagnostics;
     for (const HomeDiagnostic& diagnostic :
@@ -377,8 +501,8 @@ void DaoHomeAgentTools::ExecuteWithSnapshot(
   }
 
   if (name == "home_get_selected_element") {
-    const std::string node_id = service_->selected_node();
-    if (node_id.empty()) {
+    const std::string& node_id = selection_.node_id;
+    if (node_id.empty() || selection_.revision != snapshot.revision) {
       std::move(callback).Run(
           base::Value(base::DictValue()
                           .Set("revision", snapshot.revision)
@@ -390,34 +514,71 @@ void DaoHomeAgentTools::ExecuteWithSnapshot(
         base::BindOnce(
             [](Callback callback, std::string revision, std::string node_id,
                base::expected<std::string, HomeError> result) {
-              if (!result.has_value()) {
-                std::move(callback).Run(ErrorValue(
-                    result.error(), "The Home node map is unavailable."));
-                return;
-              }
-              std::optional<base::Value> parsed =
-                  base::JSONReader::Read(*result, base::JSON_PARSE_RFC);
-              const base::DictValue* mapping =
-                  parsed && parsed->is_dict()
-                      ? parsed->GetDict().FindDict(node_id)
-                      : nullptr;
-              if (!mapping) {
-                std::move(callback).Run(ErrorValue(
-                    HomeError::kNotFound,
-                    "The selected Home node is not in the current node map."));
-                return;
-              }
               base::DictValue response;
               response.Set("revision", std::move(revision));
               response.Set("selected", true);
-              response.Set("node_id", std::move(node_id));
-              response.Set("mapping", mapping->Clone());
+              response.Set("node_id", node_id);
+              // Older projects may have IDs without a map. Never return an
+              // arbitrary object from a project as trusted tool metadata.
+              if (result.has_value() && result->size() <= 256 * 1024) {
+                auto parsed = base::JSONReader::Read(*result, base::JSON_PARSE_RFC);
+                const auto* mapping = parsed && parsed->is_dict()
+                                          ? parsed->GetDict().FindDict(node_id)
+                                          : nullptr;
+                const auto* file = mapping ? mapping->FindString("file") : nullptr;
+                if (file && IsValidHomeRelativePath(*file)) {
+                  base::DictValue location;
+                  location.Set("file", *file);
+                  if (const auto* symbol = mapping->FindString("symbol");
+                      symbol && symbol->size() <= 128) {
+                    location.Set("symbol", *symbol);
+                  }
+                  response.Set("mapping", std::move(location));
+                }
+              }
               std::move(callback).Run(base::Value(std::move(response)));
             },
             std::move(callback), snapshot.revision, node_id));
     return;
   }
 
+  auto on_edited = [&](std::string error) {
+    return base::BindOnce(
+        [](base::WeakPtr<DaoHomeAgentTools> self,
+           base::WeakPtr<DaoHomeProjectService> service,
+           scoped_refptr<DaoHomeMutationLease> authorization,
+           scoped_refptr<DaoHomeMutationLease> turn_authorization,
+           OwnerValidator owner_validator, std::string turn_id, bool bootstrap,
+           std::string error, Callback callback,
+           base::expected<HomeDraft, HomeError> result) {
+          if (!result.has_value()) {
+            std::move(callback).Run(
+                ErrorValue(result.error(), std::move(error)));
+            return;
+          }
+          if (!bootstrap) {
+            // Keep every immutable parent until the turn ends. If the turn
+            // ended during the copy, discard this late result immediately.
+            base::ScopedClosureRunner discard(base::BindOnce(
+                &DaoHomeProjectService::DiscardDraft, service, result->id,
+                base::BindOnce([](base::expected<void, HomeError>) {})));
+            if (!self || !service || !turn_authorization->IsValid() ||
+                !IsMutationAuthorized(authorization, owner_validator)) {
+              std::move(callback).Run(ErrorValue(
+                  HomeError::kCancelled, "The active Dao Home turn changed."));
+              return;
+            }
+            self->owned_drafts_.emplace(
+                result->id, OwnedDraft{std::move(turn_id),
+                                       std::move(turn_authorization),
+                                       std::move(discard)});
+          }
+          std::move(callback).Run(base::Value(DraftToValue(result.value())));
+        },
+        weak_factory_.GetWeakPtr(), service_->GetWeakPtr(), authorization,
+        turn_authorization, owner_validator, agent_turn_id, bootstrap,
+        std::move(error), std::move(callback));
+  };
   if (name == "home_apply_patch") {
     const std::string* base_revision = arguments.FindString("base_revision");
     const std::string* patch = arguments.FindString("patch");
@@ -429,22 +590,9 @@ void DaoHomeAgentTools::ExecuteWithSnapshot(
           "home_apply_patch requires the exact current base revision."));
       return;
     }
-    service_->ApplyPatch(
-        *base_revision, *patch, *summary,
-        base::BindOnce(
-            [](Callback callback, base::expected<HomeDraft, HomeError> result) {
-              if (!result.has_value()) {
-                std::move(callback).Run(ErrorValue(
-                    result.error(), "Unable to apply the Home patch."));
-                return;
-              }
-              std::move(callback).Run(
-                  base::Value(DraftToValue(result.value())));
-            },
-            std::move(callback)),
-        service_->HasActiveHistoryBootstrapForTurn(agent_turn_id)
-            ? agent_turn_id
-            : std::string());
+    service_->ApplyPatch(*base_revision, *patch, *summary,
+                         on_edited("Unable to apply the Home patch."),
+                         bootstrap ? agent_turn_id : std::string(), parent_id);
     return;
   }
 
@@ -478,22 +626,9 @@ void DaoHomeAgentTools::ExecuteWithSnapshot(
       }
       files.emplace_back(*path, *contents);
     }
-    service_->ReplaceFiles(
-        *base_revision, files, *summary,
-        base::BindOnce(
-            [](Callback callback, base::expected<HomeDraft, HomeError> result) {
-              if (!result.has_value()) {
-                std::move(callback).Run(ErrorValue(
-                    result.error(), "Unable to replace the Home files."));
-                return;
-              }
-              std::move(callback).Run(
-                  base::Value(DraftToValue(result.value())));
-            },
-            std::move(callback)),
-        service_->HasActiveHistoryBootstrapForTurn(agent_turn_id)
-            ? agent_turn_id
-            : std::string());
+    service_->ReplaceFiles(*base_revision, files, *summary,
+                           on_edited("Unable to replace the Home files."),
+                           bootstrap ? agent_turn_id : std::string(), parent_id);
     return;
   }
 
@@ -510,22 +645,65 @@ void DaoHomeAgentTools::ExecuteWithSnapshot(
                      "an assets path, base64 contents, and a summary."));
       return;
     }
-    service_->AddAsset(
-        *base_revision, *path, *contents, *summary,
-        base::BindOnce(
-            [](Callback callback, base::expected<HomeDraft, HomeError> result) {
-              if (!result.has_value()) {
-                std::move(callback).Run(ErrorValue(
-                    result.error(), "Unable to add the Home asset."));
-                return;
-              }
-              std::move(callback).Run(
-                  base::Value(DraftToValue(result.value())));
-            },
-            std::move(callback)),
-        service_->HasActiveHistoryBootstrapForTurn(agent_turn_id)
-            ? agent_turn_id
-            : std::string());
+    service_->AddAsset(*base_revision, *path, *contents, *summary,
+                       on_edited("Unable to add the Home asset."),
+                       bootstrap ? agent_turn_id : std::string(), parent_id);
+    return;
+  }
+
+  if (name == "home_inspect" || name == "home_screenshot") {
+    const auto* draft_id = arguments.FindString("draft_id");
+    if (!IsMutationAuthorized(authorization, owner_validator) ||
+        service_->HasActiveHistoryBootstrapForTurn(agent_turn_id)) {
+      std::move(callback).Run(ErrorValue(
+          HomeError::kCancelled, "An active ordinary Home turn is required."));
+      return;
+    }
+    if (!HasCurrentRevision(arguments, snapshot)) {
+      std::move(callback).Run(ErrorValue(
+          HomeError::kStaleRevision, "The Home revision has changed."));
+      return;
+    }
+    if (!draft_id || *draft_id != last_preview_draft_id_ ||
+        agent_turn_id != last_preview_turn_id_ ||
+        snapshot.revision != last_preview_revision_ ||
+        last_preview_inspection_.empty() ||
+        !service_->IsDraftPreviewed(*draft_id)) {
+      std::move(callback).Run(ErrorValue(
+          HomeError::kInvalidDraft,
+          "Preview this exact draft in the current Home turn first."));
+      return;
+    }
+    if (name == "home_screenshot") {
+      if (!preview_runner_) {
+        std::move(callback).Run(ErrorValue(
+            HomeError::kInvalidDraft, "The preview host is unavailable."));
+        return;
+      }
+      HomePreviewRequirements requirements;
+      requirements.inspect = true;
+      requirements.capture_for_review = true;
+      preview_runner_.Run(
+          *draft_id, last_preview_entry_, std::move(requirements),
+          base::BindOnce(
+              [](Callback callback,
+                 scoped_refptr<DaoHomeMutationLease> authorization,
+                 OwnerValidator owner_validator, base::Value response) {
+                if (!IsMutationAuthorized(authorization, owner_validator)) {
+                  response = ErrorValue(HomeError::kCancelled,
+                                        "The active Dao Home turn changed.");
+                }
+                std::move(callback).Run(std::move(response));
+              },
+              std::move(callback), std::move(authorization),
+              std::move(owner_validator)));
+      return;
+    }
+    std::move(callback).Run(base::Value(
+        base::DictValue()
+            .Set("draft_id", *draft_id)
+            .Set("base_revision", snapshot.revision)
+            .Set("inspection", last_preview_inspection_.Clone())));
     return;
   }
 
@@ -576,10 +754,42 @@ void DaoHomeAgentTools::ExecuteWithSnapshot(
               HomeDraft draft = std::move(result.value());
               if (!self->service_->HasActiveHistoryBootstrapForTurn(
                       agent_turn_id)) {
-                self->RunPreview(std::move(draft), HomePreviewRequirements(),
-                                 std::move(callback), std::move(authorization),
-                                 std::move(owner_validator),
-                                 std::move(agent_turn_id));
+                // Only previously granted scopes may be reused. The ordinary
+                // draft still needs explicit approval for any new access.
+                const std::string draft_id = draft.id;
+                self->service_->AuthorizeGrantedDraftConnectors(
+                    draft_id,
+                    base::BindOnce(
+                        [](base::WeakPtr<DaoHomeAgentTools> self,
+                           Callback callback, HomeDraft draft,
+                           scoped_refptr<DaoHomeMutationLease> authorization,
+                           OwnerValidator owner_validator,
+                           std::string agent_turn_id,
+                           base::expected<void, HomeError> granted) {
+                          if (!self || !IsMutationAuthorized(authorization,
+                                                            owner_validator)) {
+                            std::move(callback).Run(ErrorValue(
+                                HomeError::kCancelled,
+                                "The active Dao Home turn changed."));
+                            return;
+                          }
+                          if (!granted.has_value()) {
+                            std::move(callback).Run(ErrorValue(
+                                granted.error(),
+                                "Unable to check existing source access."));
+                            return;
+                          }
+                          HomePreviewRequirements requirements;
+                          requirements.inspect = true;
+                          self->RunPreview(
+                              std::move(draft), std::move(requirements),
+                              std::move(callback), std::move(authorization),
+                              std::move(owner_validator),
+                              std::move(agent_turn_id));
+                        },
+                        self, std::move(callback), std::move(draft),
+                        std::move(authorization), std::move(owner_validator),
+                        std::move(agent_turn_id)));
                 return;
               }
               HomeDraft callback_draft = draft;
@@ -678,8 +888,8 @@ void DaoHomeAgentTools::ExecuteWithSnapshot(
                       std::move(callback).Run(
                           ErrorValue(result.error(),
                                      "Unable to publish the Home draft. "
-                                     "Expanded sources must be approved and "
-                                     "successfully tested first."));
+                                     "Expanded or reconnected sources require "
+                                     "approval and a successful test."));
                       return;
                     }
                     std::move(callback).Run(
@@ -902,20 +1112,55 @@ void DaoHomeAgentTools::ExecuteWithSnapshot(
                                "The active Dao Home turn changed."));
                 return;
               }
-              auto request = self->service_->RequestPermission(result.value(),
-                                                               {connector_id});
+              const auto* connector =
+                  FindHomeConnector(result->manifest, connector_id);
+              if (!connector) {
+                std::move(callback).Run(ErrorValue(
+                    HomeError::kInvalidDraft, "Unknown draft source."));
+                return;
+              }
+              const bool granted = self->service_->IsDraftConnectorApproved(
+                  result->id, connector_id);
+              base::DictValue response = ConnectorToValue(*connector, granted);
+              response.Set("draft_id", result->id);
+              response.Set("base_revision", result->base_revision);
+              if (granted) {
+                std::move(callback).Run(base::Value(std::move(response)));
+                return;
+              }
+              auto request = self->service_->RequestPermission(
+                  result.value(), {connector_id}, authorization);
               if (!request.has_value()) {
                 std::move(callback).Run(ErrorValue(
                     request.error(), "Unable to request source access."));
                 return;
               }
-              base::DictValue response = ConnectorToValue(
-                  request->items.front().connector, /*granted=*/false);
               response.Set("request_id", request->id);
-              response.Set("draft_id", result->id);
-              response.Set("base_revision", result->base_revision);
-              response.Set("permission_required", true);
-              std::move(callback).Run(base::Value(std::move(response)));
+              // The draft belongs to this turn. Returning before the decision
+              // could end the turn and discard the draft under the prompt.
+              self->service_->WaitForPermissionDecision(
+                  request->id,
+                  base::BindOnce(
+                      [](base::WeakPtr<DaoHomeAgentTools> self,
+                         Callback callback, base::DictValue response,
+                         std::string connector_id,
+                         scoped_refptr<DaoHomeMutationLease> authorization,
+                         OwnerValidator owner_validator,
+                         const base::flat_set<std::string>& selected_ids) {
+                        if (!self || !IsMutationAuthorized(authorization,
+                                                          owner_validator)) {
+                          std::move(callback).Run(ErrorValue(
+                              HomeError::kCancelled,
+                              "The active Dao Home turn changed."));
+                          return;
+                        }
+                        response.Set("granted",
+                                     selected_ids.contains(connector_id));
+                        std::move(callback).Run(base::Value(std::move(response)));
+                      },
+                      self, std::move(callback), std::move(response),
+                      connector_id, std::move(authorization),
+                      std::move(owner_validator)));
             },
             weak_factory_.GetWeakPtr(), std::move(callback), snapshot.revision,
             *connector_id, authorization, owner_validator));
@@ -1224,12 +1469,14 @@ void DaoHomeAgentTools::RunPreview(
     OwnerValidator owner_validator,
     std::string agent_turn_id) {
   const std::string draft_id = draft.id;
+  const bool inspect = requirements.inspect;
   preview_runner_.Run(
       draft_id, draft.manifest.entry, std::move(requirements),
       base::BindOnce(
           [](base::WeakPtr<DaoHomeAgentTools> self, Callback callback,
              HomeDraft draft, scoped_refptr<DaoHomeMutationLease> authorization,
              OwnerValidator owner_validator, std::string agent_turn_id,
+             bool inspect,
              base::Value preview_result) {
             if (!self) {
               std::move(callback).Run(ErrorValue(
@@ -1272,11 +1519,20 @@ void DaoHomeAgentTools::RunPreview(
             }
             base::DictValue value = DraftToValue(draft);
             value.Set("valid", true);
+            const auto* report = result->FindDict("inspection");
+            if (inspect && report) {
+              self->last_preview_draft_id_ = draft.id;
+              self->last_preview_turn_id_ = agent_turn_id;
+              self->last_preview_revision_ = draft.base_revision;
+              self->last_preview_entry_ = draft.manifest.entry;
+              self->last_preview_inspection_ = report->Clone();
+              value.Set("inspection", report->Clone());
+            }
             std::move(callback).Run(base::Value(std::move(value)));
           },
           weak_factory_.GetWeakPtr(), std::move(callback), std::move(draft),
           std::move(authorization), std::move(owner_validator),
-          std::move(agent_turn_id)));
+          std::move(agent_turn_id), inspect));
 }
 
 void DaoHomeAgentTools::SetPreviewRunner(PreviewRunner preview_runner) {

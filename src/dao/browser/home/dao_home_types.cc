@@ -99,6 +99,10 @@ bool DaoHomeMutationLease::IsValid() const {
          (!parent_ || parent_->IsValid());
 }
 
+bool DaoHomeMutationLease::IsBoundTo(const DaoHomeMutationLease* owner) const {
+  return this == owner || (parent_ && parent_->IsBoundTo(owner));
+}
+
 HomeConnectorPermission::HomeConnectorPermission() = default;
 HomeConnectorPermission::~HomeConnectorPermission() = default;
 HomeConnectorPermission::HomeConnectorPermission(

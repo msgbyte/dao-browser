@@ -1032,9 +1032,29 @@
       <message name="IDS_DAO_HOME_PAGE_TITLE" desc="Document title for the personal Dao Home page.">Home</message>
       <message name="IDS_DAO_HOME_LOADING" desc="Status shown while the Home project is loading.">Loading your Home…</message>
       <message name="IDS_DAO_HOME_EMPTY_TITLE" desc="Heading shown before a Home project has been created.">Make the web feel like yours</message>
-      <message name="IDS_DAO_HOME_EMPTY_DESCRIPTION" desc="Description of the personal Home project empty state.">Create a private, living page that Dao can shape around what you care about.</message>
+      <message name="IDS_DAO_HOME_EMPTY_DESCRIPTION" desc="Description of the personal Home project empty state.">Tell Dao what you want to see. It can bring your favorite sites and the latest posts from sites you approve together on one private page.</message>
+      <message name="IDS_DAO_HOME_HISTORY_SCOPE" desc="Explains what the Home Agent receives when the user chooses history.">If you use history, Dao analyzes the last 30 days on this device. The Agent receives site addresses and topic hints, without page titles or individual visits.</message>
+      <message name="IDS_DAO_HOME_AUTHORIZED_SITES" desc="Home control for reviewing and revoking website permissions.">Authorized websites</message>
+      <message name="IDS_DAO_HOME_AUTHORIZED_SITES_DESCRIPTION" desc="Help for the list of authorized Home sources.">Disconnect a source to stop Home from reading it. You can ask Dao to reconnect it later.</message>
+      <message name="IDS_DAO_HOME_NO_AUTHORIZED_SITES" desc="Placeholder for an empty list of Home grants.">Home has no access to any websites.</message>
+      <message name="IDS_DAO_HOME_DISCONNECT" desc="Button that revokes one approved Home source.">Disconnect</message>
+      <message name="IDS_DAO_HOME_DISCONNECT_FAILED" desc="Error shown when revoking a Home source fails.">Could not disconnect this source. Please try again.</message>
+      <message name="IDS_DAO_HOME_RESTORE_BACKUP" desc="Action to import Home on an empty profile.">Restore from backup</message>
+      <message name="IDS_DAO_HOME_RESTORE_BACKUP_TITLE" desc="Confirmation before restoring a backup on an empty Home.">Restore Home from this backup?</message>
+      <message name="IDS_DAO_HOME_RESTORE_BACKUP_DESCRIPTION" desc="Explains permissions after restoring a Home backup.">Dao will check the backup before opening your Home. Websites stay disconnected until you approve them again.</message>
+      <message name="IDS_DAO_HOME_EXPORT_FAILED" desc="Shown when Dao could not make a Home backup.">Could not export Home. No backup was downloaded. Please try again.</message>
+      <message name="IDS_DAO_HOME_EXPORT_LIMIT_TITLE" desc="Offer to export only the current Home revision.">Export only the current version?</message>
+      <message name="IDS_DAO_HOME_EXPORT_LIMIT_DESCRIPTION" desc="Explains the difference between a full and current-only Home backup.">The full version history is too large for a backup. You can still back up the current Home. Earlier versions will stay on this device.</message>
+      <message name="IDS_DAO_HOME_EXPORT_CURRENT" desc="Confirm exporting the current Home without its history.">Export current version</message>
+      <message name="IDS_DAO_HOME_ROLLBACK_FAILED" desc="Shown when restoring a previous Home version fails.">Could not restore this version. Check version history and try again.</message>
+      <message name="IDS_DAO_HOME_ROLLBACK_SUMMARY" desc="Version history entry after restoring an older Home version.">Restored a previous version</message>
+      <message name="IDS_DAO_HOME_IMPORT_SUMMARY" desc="Version history entry after importing a Home backup.">Imported Home from a backup</message>
       <message name="IDS_DAO_HOME_CREATE" desc="Button that asks Dao to create a new Home project.">Create with Dao</message>
       <message name="IDS_DAO_HOME_CREATE_FROM_HISTORY" desc="Button that asks Dao to create Home using minimized recent browsing history.">Create from my browsing history</message>
+      <message name="IDS_DAO_HOME_SHARE_IMAGE_TITLE" desc="Title for a one-time Home screenshot approval.">Share this preview with your AI model?</message>
+      <message name="IDS_DAO_HOME_SHARE_IMAGE_DESCRIPTION" desc="Explains the privacy impact of sharing a Home preview with the Agent.">This screenshot may include private content from sites you’re signed in to. If you share it, the image will be included in this conversation and sent to your AI model.</message>
+      <message name="IDS_DAO_HOME_SHARE_IMAGE_ALT" desc="Describes the pending image in the Home screenshot review.">Screenshot of the draft Home page</message>
+      <message name="IDS_DAO_HOME_SHARE_IMAGE" desc="Approve only the displayed Home screenshot.">Share this image</message>
       <message name="IDS_DAO_HOME_MENU" desc="Button that opens trusted Home project management actions.">Home controls</message>
       <message name="IDS_DAO_HOME_EDIT_WITH_DAO" desc="Menu action that asks Dao to edit the current Home project.">Edit with Dao</message>
       <message name="IDS_DAO_HOME_EXPORT" desc="Menu action that exports the current Home project.">Export project</message>

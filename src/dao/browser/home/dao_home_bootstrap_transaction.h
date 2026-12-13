@@ -43,6 +43,10 @@ class DaoHomeBootstrapTransaction {
       delete;
 
   base::expected<void, HomeError> RegisterDraft(const HomeDraft& draft);
+  bool OwnsDraft(const std::string& draft_id) const {
+    return registered_provisional_draft_ids_.contains(draft_id) ||
+           registered_final_draft_ids_.contains(draft_id);
+  }
   base::expected<HomePermissionBatchRequest, HomeError> PreparePermissionBatch(
       const HomeDraft& provisional_draft,
       std::vector<HomeConnectorAuthorization> authorizations);

@@ -10,6 +10,7 @@ export interface HomeConnectorSnapshot {
 
 export interface HomeSnapshot {
   hasProject: boolean;
+  selectionDocumentId: string;
   revision: string;
   entry: string;
   connectors: HomeConnectorSnapshot[];
@@ -188,8 +189,9 @@ export function openHomeAgent(mode: string, revision?: string): void {
 }
 
 export function rollbackHome(
-    baseRevision: string, targetRevision: string): Promise<HomeSnapshot> {
-  return sendAsync<HomeSnapshot>(
+    baseRevision: string, targetRevision: string):
+    Promise<HomeSnapshot|HomeOperationError> {
+  return sendAsync<HomeSnapshot|HomeOperationError>(
       'rollbackHome', baseRevision, targetRevision);
 }
 
@@ -198,13 +200,23 @@ export function resetHome(
   return sendAsync<HomeSnapshot|HomeOperationError>('resetHome', baseRevision);
 }
 
-export function exportHome(): Promise<string> {
-  return sendAsync<string>('exportHome');
+export function revokeHomeConnector(
+    baseRevision: string, connectorId: string):
+    Promise<HomeSnapshot|HomeOperationError> {
+  return sendAsync<HomeSnapshot|HomeOperationError>(
+      'revokeHomeConnector', baseRevision, connectorId);
+}
+
+export function exportHome(
+    currentOnly: boolean): Promise<string|HomeOperationError> {
+  return sendAsync<string|HomeOperationError>('exportHome', currentOnly);
 }
 
 export function importHome(
-    packageJson: string): Promise<HomeSnapshot|HomeOperationError> {
-  return sendAsync<HomeSnapshot|HomeOperationError>('importHome', packageJson);
+    baseRevision: string, packageJson: string):
+    Promise<HomeSnapshot|HomeOperationError> {
+  return sendAsync<HomeSnapshot|HomeOperationError>(
+      'importHome', baseRevision, packageJson);
 }
 
 export function startHomeConnector(
@@ -240,8 +252,11 @@ export function completeHomeAgentConnector(
   chrome.send('completeHomeAgentConnector', [requestId, result]);
 }
 
-export function notifyHomeAgentPreviewLoaded(requestId: string, ready = true): void {
-  chrome.send('notifyHomeAgentPreviewLoaded', [requestId, ready]);
+export function notifyHomeAgentPreviewLoaded(
+    requestId: string, ready = true,
+    sourceReads?: {succeeded: number; failed: number}): void {
+  chrome.send('notifyHomeAgentPreviewLoaded',
+              sourceReads ? [requestId, ready, sourceReads] : [requestId, ready]);
 }
 
 export function recordHomeRuntimeError(
@@ -253,8 +268,12 @@ export function cancelHomeSession(): void {
   chrome.send('cancelHomeSession');
 }
 
-export function setHomeSelection(nodeId: string): void {
-  chrome.send('setHomeSelection', [nodeId]);
+export function resolveHomeScreenshot(requestId: string, share: boolean): void {
+  chrome.send('resolveHomeScreenshot', [requestId, share]);
+}
+
+export function setHomeSelection(revision: string, nodeId: string): void {
+  chrome.send('setHomeSelection', [revision, nodeId]);
 }
 
 export function openHomeNavigation(url: string): void {

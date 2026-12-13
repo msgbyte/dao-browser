@@ -24,6 +24,7 @@ import {
   resolveHomeBootstrapPermission,
   resolveHomeMedia,
   resetHome,
+  revokeHomeConnector,
   rollbackHome,
 } from './home_bridge.js';
 import type {
@@ -41,11 +42,19 @@ import {
   getHomeSessionActive,
   notifyHomeExternalSessionReady,
   openHomeNavigation,
+  resolveHomeScreenshot,
   setHomeSelection,
   stopHomeExternalEditor,
   stopHomeExternalSession,
 } from './home_bridge.js';
 import {ConnectorHost} from './connector_host.js';
+
+type ProjectAction =
+    {kind: 'import'; revision: string; packageJson: string}|
+    {kind: 'rollback'; revision: string; version: HomeVersion}|
+    {kind: 'reset'|'export'; revision: string};
+
+type ProjectFailure = ProjectAction['kind']|'disconnect';
 
 interface PendingPreview {
   requestId: string;
@@ -54,6 +63,10 @@ interface PendingPreview {
   loaded: boolean;
   pendingReads: number;
   retained: boolean;
+  inspect: boolean;
+  captureForReview: boolean;
+  reviewImage?: string;
+  sourceReads: {succeeded: number; failed: number};
 }
 
 export function createSourceDiff(before: string, after: string): string {
@@ -91,11 +104,8 @@ export class DaoHomeApp extends CrLitElement {
       source_: {type: String},
       sourceRevision_: {type: String},
       sourceDiff_: {type: String},
-      pendingImport_: {type: String},
-      importFailed_: {type: Boolean},
-      pendingRollback_: {type: Object},
-      pendingReset_: {type: Boolean},
-      resetFailed_: {type: Boolean},
+      projectAction_: {type: Object},
+      projectFailure_: {type: String},
       pendingPreview_: {type: Object},
       externalEditor_: {type: Object},
       externalSession_: {type: Object},
@@ -130,7 +140,8 @@ export class DaoHomeApp extends CrLitElement {
         display: flex;
         flex-direction: column;
         height: 100%;
-        justify-content: center;
+        justify-content: safe center;
+        overflow: auto;
         padding: 32px;
         text-align: center;
       }
@@ -156,6 +167,17 @@ export class DaoHomeApp extends CrLitElement {
         line-height: 1.55;
         margin: 14px auto 28px;
         max-width: 480px;
+      }
+      .empty .history-scope { font-size: 13px; margin: 16px auto 10px; }
+      .restore-backup {
+        background: transparent;
+        border: none;
+        color: var(--ink);
+        cursor: pointer;
+        font-size: 13px;
+        padding: 8px 12px;
+        text-decoration: underline;
+        text-underline-offset: 3px;
       }
       .actions { display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; }
       .action {
@@ -195,6 +217,34 @@ export class DaoHomeApp extends CrLitElement {
         position: fixed;
         top: 0;
         width: 1024px;
+      }
+      /* Give visible-card observers the same viewport as the published page. */
+      .preview-sandbox.inspected {
+        height: 100%;
+        inset: 0;
+        opacity: 0;
+        width: 100%;
+      }
+      .preview-sandbox.capture {
+        background: var(--mist);
+        opacity: 1;
+        z-index: 7;
+      }
+      .capture-shield {
+        cursor: progress;
+        inset: 0;
+        position: fixed;
+        z-index: 8;
+      }
+      .screenshot-review { color: var(--ink); max-width: 720px; }
+      .screenshot-review::backdrop { background: rgba(17, 28, 39, .65); }
+      .screenshot-review img {
+        border: 1px solid var(--hairline);
+        border-radius: 10px;
+        display: block;
+        margin: 0 auto 16px;
+        max-height: 48vh;
+        max-width: 100%;
       }
       .preview-sandbox.retained {
         height: calc(100% - 44px);
@@ -260,13 +310,15 @@ export class DaoHomeApp extends CrLitElement {
         box-shadow: 0 18px 48px rgba(31, 44, 56, .18);
         display: grid;
         gap: 4px;
-        min-width: 220px;
+        max-height: calc(100vh - 88px);
+        min-width: min(220px, calc(100vw - 40px));
+        overflow: auto;
         padding: 8px;
         position: absolute;
         right: 0;
         top: calc(100% + 8px);
       }
-      .menu button, .import-label {
+      .menu button {
         background: transparent;
         border: 0;
         border-radius: 8px;
@@ -275,7 +327,7 @@ export class DaoHomeApp extends CrLitElement {
         padding: 9px 10px;
         text-align: start;
       }
-      .menu button:hover, .import-label:hover { background: rgba(70, 120, 190, .1); }
+      .menu button:hover { background: rgba(70, 120, 190, .1); }
       .menu button.danger {
         border-top: 1px solid var(--hairline);
         border-radius: 0 0 8px 8px;
@@ -297,18 +349,21 @@ export class DaoHomeApp extends CrLitElement {
         position: absolute;
         z-index: 2;
       }
-      .import-error, .reset-error {
-        background: var(--surface);
+      .project-error {
+        align-items: center;
+        background: var(--mist);
         border: 1px solid var(--hairline);
         border-radius: 12px;
         box-shadow: 0 12px 30px rgba(31, 44, 56, .16);
+        display: flex;
+        gap: 12px;
         left: 50%;
         max-width: min(420px, calc(100% - 32px));
         padding: 12px 16px;
         position: absolute;
         top: 64px;
         transform: translateX(-50%);
-        z-index: 5;
+        z-index: 7;
       }
       .runtime-error h2 { margin: 0 0 8px; }
       .runtime-error p { color: var(--secondary); margin: 0 0 20px; }
@@ -352,7 +407,6 @@ export class DaoHomeApp extends CrLitElement {
         margin: 0 0 20px;
         overflow-y: auto;
       }
-      .source-permission .dialog-actions { flex-wrap: wrap; }
       .batch-source {
         background: var(--surface);
         border: 1px solid var(--hairline);
@@ -369,7 +423,19 @@ export class DaoHomeApp extends CrLitElement {
         gap: 10px;
       }
       .batch-source-choice input { accent-color: var(--accent); }
-      .dialog-actions { display: flex; gap: 8px; justify-content: flex-end; }
+      .dialog-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
+      .authorized-site {
+        align-items: center;
+        border-top: 1px solid var(--hairline);
+        display: flex;
+        flex-wrap: wrap;
+        gap: 12px;
+        justify-content: space-between;
+        overflow-wrap: anywhere;
+        padding: 12px 0;
+      }
+      .authorized-site .action { min-height: 36px; }
+      .authorized-site small { color: var(--secondary); display: block; }
       .action.danger {
         background: rgb(166, 48, 48);
         border-color: rgb(166, 48, 48);
@@ -481,17 +547,14 @@ export class DaoHomeApp extends CrLitElement {
   declare protected versions_: HomeVersion[];
   declare protected permission_: HomePermissionRequest|null;
   declare protected selectedConnectorIds_: Set<string>;
-  declare protected panel_: 'source'|'versions'|null;
+  declare protected panel_: 'source'|'versions'|'sites'|null;
   declare protected files_: string[];
   declare protected selectedFile_: string;
   declare protected source_: string;
   declare protected sourceRevision_: string;
   declare protected sourceDiff_: string;
-  declare protected pendingImport_: string;
-  declare protected importFailed_: boolean;
-  declare protected pendingRollback_: HomeVersion|null;
-  declare protected pendingReset_: boolean;
-  declare protected resetFailed_: boolean;
+  declare protected projectAction_: ProjectAction|null;
+  declare protected projectFailure_: ProjectFailure|null;
   declare protected pendingPreview_: PendingPreview|null;
   declare protected externalEditor_: {client: string}|null;
   declare protected externalSession_: {
@@ -505,6 +568,7 @@ export class DaoHomeApp extends CrLitElement {
   private permissionChangedListener_: WebUiListener|null = null;
   private agentConnectorListener_: WebUiListener|null = null;
   private agentPreviewListener_: WebUiListener|null = null;
+  private screenshotListener_: WebUiListener|null = null;
   private agentPreviewEndedListener_: WebUiListener|null = null;
   private externalSessionListener_: WebUiListener|null = null;
   private externalEditorListener_: WebUiListener|null = null;
@@ -557,11 +621,8 @@ export class DaoHomeApp extends CrLitElement {
     this.source_ = '';
     this.sourceRevision_ = '';
     this.sourceDiff_ = '';
-    this.pendingImport_ = '';
-    this.importFailed_ = false;
-    this.pendingRollback_ = null;
-    this.pendingReset_ = false;
-    this.resetFailed_ = false;
+    this.projectAction_ = null;
+    this.projectFailure_ = null;
     this.pendingPreview_ = null;
     this.externalEditor_ = null;
     this.externalSession_ = null;
@@ -602,6 +663,20 @@ export class DaoHomeApp extends CrLitElement {
         'dao-home-agent-preview-request', request => {
           this.handleAgentPreviewRequest_(request);
         });
+    this.screenshotListener_ = addListener(
+        'dao-home-screenshot-ready', (requestId, png) => {
+          const preview = this.pendingPreview_;
+          if (!this.sessionActive_ || !preview?.captureForReview ||
+              preview.requestId !== requestId || preview.reviewImage ||
+              typeof png !== 'string' || !png) return;
+          preview.reviewImage = png;
+          this.requestUpdate();
+          void this.updateComplete.then(() => {
+            if (preview !== this.pendingPreview_) return;
+            this.shadowRoot?.querySelector<HTMLDialogElement>(
+                '.screenshot-review')?.showModal();
+          });
+        });
     this.agentPreviewEndedListener_ = addListener(
         'dao-home-agent-preview-ended', requestId => {
           if (typeof requestId === 'string' &&
@@ -637,6 +712,7 @@ export class DaoHomeApp extends CrLitElement {
       removeListener(this.agentConnectorListener_);
     if (this.agentPreviewListener_)
       removeListener(this.agentPreviewListener_);
+    if (this.screenshotListener_) removeListener(this.screenshotListener_);
     if (this.agentPreviewEndedListener_)
       removeListener(this.agentPreviewEndedListener_);
     if (this.externalSessionListener_)
@@ -669,6 +745,8 @@ export class DaoHomeApp extends CrLitElement {
 
   private async refresh_(): Promise<void> {
     const generation = ++this.refreshGeneration_;
+    this.projectAction_ = null;
+    this.projectFailure_ = null;
     this.connectorHost_?.disconnect();
     this.connectorHost_ = null;
     this.pendingPreview_ = null;
@@ -688,6 +766,7 @@ export class DaoHomeApp extends CrLitElement {
       this.versions_ = versions;
       this.setPermission_(permission);
       if (hadSnapshot && previousRevision !== this.snapshot_.revision) {
+        this.panel_ = null;
         cancelHomeSession();
       }
     } finally {
@@ -757,6 +836,8 @@ export class DaoHomeApp extends CrLitElement {
       draftId?: unknown;
       entry?: unknown;
       retained?: unknown;
+      inspect?: unknown;
+      captureForReview?: unknown;
     }|null;
     if (!value || typeof value.requestId !== 'string' ||
         typeof value.draftId !== 'string' ||
@@ -772,6 +853,10 @@ export class DaoHomeApp extends CrLitElement {
       loaded: false,
       pendingReads: 0,
       retained: value.retained === true && this.externalSession_ !== null,
+      inspect: value.inspect === true && this.externalSession_ === null,
+      captureForReview: value.captureForReview === true &&
+          value.inspect === true && this.externalSession_ === null,
+      sourceReads: {succeeded: 0, failed: 0},
     };
     if (this.pendingPreview_.retained && this.externalSession_)
       this.externalSession_ = {...this.externalSession_, published: false};
@@ -781,7 +866,15 @@ export class DaoHomeApp extends CrLitElement {
     const preview = this.pendingPreview_;
     if (preview && !preview.loaded) {
       preview.loaded = true;
-      if (!preview.pendingReads) notifyHomeAgentPreviewLoaded(preview.requestId);
+      if (!preview.pendingReads) this.notifyPreviewReady_(preview);
+    }
+  }
+
+  private notifyPreviewReady_(preview: PendingPreview): void {
+    if (preview.inspect) {
+      notifyHomeAgentPreviewLoaded(preview.requestId, true, {...preview.sourceReads});
+    } else {
+      notifyHomeAgentPreviewLoaded(preview.requestId);
     }
   }
 
@@ -790,9 +883,14 @@ export class DaoHomeApp extends CrLitElement {
     if (await this.connectorHost_?.handleMessage(event)) {
       return;
     }
-    const preview = this.pendingPreview_?.retained ? this.pendingPreview_ : null;
-    const projectFrame = this.shadowRoot?.querySelector<HTMLIFrameElement>(
-        preview ? '[data-test="preview-frame"]' : '[data-test="project-frame"]');
+    const pending = this.pendingPreview_;
+    const draftFrame = pending && (pending.retained || pending.inspect) ?
+        this.shadowRoot?.querySelector<HTMLIFrameElement>('[data-test="preview-frame"]') :
+        null;
+    const preview = event.source && event.source === draftFrame?.contentWindow ?
+        pending : null;
+    const projectFrame = preview ? draftFrame :
+        this.shadowRoot?.querySelector<HTMLIFrameElement>('[data-test="project-frame"]');
     const envelope = event.data as {
       daoHome?: number;
       requestId?: string;
@@ -800,7 +898,7 @@ export class DaoHomeApp extends CrLitElement {
       method?: string;
       params?: Record<string, unknown>;
     }|null;
-    if (!projectFrame || event.source !== projectFrame.contentWindow ||
+    if (!projectFrame || !event.source || event.source !== projectFrame.contentWindow ||
         event.origin !== 'null' ||
         envelope?.daoHome !== 1 ||
         envelope.revision !== (preview?.draftId ?? this.snapshot_?.revision) ||
@@ -809,15 +907,20 @@ export class DaoHomeApp extends CrLitElement {
       return;
     }
     const responseTarget = projectFrame.contentWindow;
-    const reply = (value: {result?: unknown; error?: string; code?: string; stale?: boolean}) =>
-        responseTarget?.postMessage({
-          daoHome: 1,
-          requestId: envelope.requestId,
-          revision: envelope.revision,
-          ...value,
-        }, '*');
+    const reply = (value: {result?: unknown; error?: string; code?: string; stale?: boolean}) => {
+      if (preview && preview !== this.pendingPreview_) return;
+      responseTarget?.postMessage({
+        daoHome: 1,
+        requestId: envelope.requestId,
+        revision: envelope.revision,
+        ...value,
+      }, '*');
+    };
     const readingPreview = preview &&
         (envelope.method === 'sources.collect' || envelope.method === 'media.resolve');
+    if (preview?.inspect && !readingPreview && envelope.method !== 'runtime.report') {
+      return;
+    }
     if (readingPreview && ++preview.pendingReads === 1 && preview.loaded)
       notifyHomeAgentPreviewLoaded(preview.requestId, false);
     try {
@@ -842,6 +945,7 @@ export class DaoHomeApp extends CrLitElement {
         deliver(preview ?
           await this.connectorHost_.collectDraft(preview.draftId, connectorId, input, fresh, onStale) :
           await this.connectorHost_.collect(connectorId, input, fresh, onStale));
+        if (preview?.inspect) ++preview.sourceReads.succeeded;
         return;
       }
       if (envelope.method === 'navigation.open') {
@@ -931,12 +1035,12 @@ export class DaoHomeApp extends CrLitElement {
       }
       if (envelope.method === 'selection.set') {
         const nodeId = envelope.params?.['nodeId'];
-        if (typeof nodeId !== 'string' ||
-            !/^[a-zA-Z0-9._-]{1,128}$/.test(nodeId)) {
+        if (preview || typeof nodeId !== 'string' ||
+            !/^[a-zA-Z0-9._-]{0,128}$/.test(nodeId)) {
           throw new Error('Invalid Home node selection.');
         }
-        setHomeSelection(nodeId);
-        reply({result: {selected: true}});
+        setHomeSelection(this.snapshot_!.revision, nodeId);
+        reply({result: {selected: Boolean(nodeId)}});
         return;
       }
       if (envelope.method === 'runtime.report') {
@@ -944,13 +1048,16 @@ export class DaoHomeApp extends CrLitElement {
         if (kind !== 'error' && kind !== 'unhandled_rejection') {
           throw new Error('Invalid Home runtime diagnostic.');
         }
-        this.runtimeFailed_ = true;
+        if (!preview) this.runtimeFailed_ = true;
         recordHomeRuntimeError(preview?.draftId ?? this.snapshot_!.revision, kind);
         reply({result: {recorded: true}});
         return;
       }
       throw new Error('Unsupported Dao Home runtime capability.');
     } catch (error) {
+      if (preview?.inspect && envelope.method === 'sources.collect') {
+        ++preview.sourceReads.failed;
+      }
       reply({
         error: error instanceof Error ? error.message : String(error),
         code: error instanceof Error &&
@@ -960,62 +1067,84 @@ export class DaoHomeApp extends CrLitElement {
     } finally {
       if (readingPreview && --preview.pendingReads === 0 && preview.loaded &&
           this.pendingPreview_ === preview) {
-        notifyHomeAgentPreviewLoaded(preview.requestId);
+        this.notifyPreviewReady_(preview);
       }
     }
   }
 
-  private async export_(): Promise<void> {
-    const contents = await exportHome();
+  private async export_(currentOnly = false): Promise<void> {
+    const revision = this.snapshot_!.revision;
+    const generation = this.refreshGeneration_;
+    this.projectFailure_ = null;
+    const contents = await exportHome(currentOnly);
+    if (generation !== this.refreshGeneration_ || !this.isConnected) return;
+    if (typeof contents !== 'string' || !contents.trim()) {
+      if (!currentOnly && typeof contents !== 'string' &&
+          contents.code === 'quota_exceeded') {
+        this.projectAction_ = {kind: 'export', revision};
+      } else {
+        this.projectFailure_ = 'export';
+      }
+      return;
+    }
     const link = document.createElement('a');
     link.href = URL.createObjectURL(new Blob([contents], {type: 'application/json'}));
-    link.download = 'dao-home.json';
+    link.download = currentOnly ? 'dao-home-current.json' : 'dao-home.json';
     link.click();
     URL.revokeObjectURL(link.href);
   }
 
-  private async import_(event: Event): Promise<void> {
-    const file = (event.target as HTMLInputElement).files?.[0];
-    if (!file) {
+  private async import_(event: Event, revision: string): Promise<void> {
+    const input = event.target as HTMLInputElement;
+    const file = input.files?.[0];
+    input.value = '';
+    if (!file || revision !== this.snapshot_?.revision) return;
+    const generation = this.refreshGeneration_;
+    this.projectFailure_ = null;
+    let packageJson = '';
+    try {
+      if (file.size <= 200 * 1024 * 1024) {
+        packageJson = await file.text();
+      }
+    } catch {
+      // Treat unreadable files like invalid packages.
+    }
+    if (generation !== this.refreshGeneration_ || !this.isConnected) return;
+    if (!packageJson) {
+      this.projectFailure_ = 'import';
       return;
     }
-    this.importFailed_ = false;
-    this.pendingImport_ = await file.text();
-    (event.target as HTMLInputElement).value = '';
+    this.projectAction_ = {kind: 'import', revision, packageJson};
   }
 
-  private async rollback_(version: HomeVersion): Promise<void> {
-    this.pendingRollback_ = version;
-  }
-
-  private async confirmImport_(): Promise<void> {
-    const packageJson = this.pendingImport_;
-    this.pendingImport_ = '';
-    this.importFailed_ = false;
-    const result = await importHome(packageJson);
+  private async confirmProjectAction_(action: ProjectAction): Promise<void> {
+    if (action !== this.projectAction_ || action.revision !== this.snapshot_?.revision ||
+        this.loading_) {
+      return;
+    }
+    this.projectAction_ = null;
+    this.projectFailure_ = null;
+    if (action.kind === 'export') {
+      await this.export_(true);
+      return;
+    }
+    const result = action.kind === 'import' ?
+        await importHome(action.revision, action.packageJson) :
+        action.kind === 'rollback' ?
+        await rollbackHome(action.revision, action.version.id) :
+        await resetHome(action.revision);
     if (!('hasProject' in result)) {
-      this.importFailed_ = true;
+      this.projectFailure_ = action.kind;
       return;
     }
     await this.refresh_();
   }
 
-  private async confirmRollback_(): Promise<void> {
-    const version = this.pendingRollback_;
-    this.pendingRollback_ = null;
-    if (!version) {
-      return;
-    }
-    await rollbackHome(this.snapshot_!.revision, version.id);
-    await this.refresh_();
-  }
-
-  private async confirmReset_(): Promise<void> {
-    this.pendingReset_ = false;
-    this.resetFailed_ = false;
-    const result = await resetHome(this.snapshot_!.revision);
+  private async disconnect_(revision: string, connectorId: string): Promise<void> {
+    this.projectFailure_ = null;
+    const result = await revokeHomeConnector(revision, connectorId);
     if (!('hasProject' in result)) {
-      this.resetFailed_ = true;
+      this.projectFailure_ = 'disconnect';
       return;
     }
     await this.refresh_();
@@ -1126,30 +1255,48 @@ export class DaoHomeApp extends CrLitElement {
     ` : nothing;
   }
 
+  private renderImport_(empty: boolean) {
+    const revision = this.snapshot_?.revision ?? '';
+    return html`
+      <button class=${empty ? 'restore-backup' : ''}
+          @click=${() => this.shadowRoot!.querySelector<HTMLInputElement>(
+              '#import-file')!.click()}>
+        ${loadTimeData.getString(empty ? 'daoHomeRestoreBackup' : 'daoHomeImport')}
+      </button>
+      <input id="import-file" type="file" accept=".json,application/json"
+          @change=${(event: Event) => this.import_(event, revision)}>
+    `;
+  }
+
   private renderMenu_() {
+    const revision = this.snapshot_!.revision;
     return html`
       <details data-test="project-menu">
         <summary>${loadTimeData.getString('daoHomeMenu')}</summary>
-        <div class="menu">
+        <div class="menu" @click=${(event: Event) => {
+          if (event.target instanceof Element && event.target.closest('button')) {
+            event.target.closest('details')!.open = false;
+          }
+        }}>
           ${this.renderExternalEditor_()}
-          <button @click=${() => openHomeAgent('edit', this.snapshot_!.revision)}>
+          <button @click=${() => openHomeAgent('edit', revision)}>
             ${loadTimeData.getString('daoHomeEditWithDao')}
-          </button>
-          <button data-test="view-source" @click=${() => this.openSource_()}>
-            ${loadTimeData.getString('daoHomeViewSource')}
           </button>
           <button @click=${() => this.panel_ = 'versions'}>
             ${loadTimeData.getString('daoHomeVersionHistory')}
           </button>
-          <button @click=${() => this.export_()}>
+          <button data-test="authorized-sites" @click=${() => this.panel_ = 'sites'}>
+            ${loadTimeData.getString('daoHomeAuthorizedSites')}
+          </button>
+          <button data-test="export-home" @click=${() => this.export_()}>
             ${loadTimeData.getString('daoHomeExport')}
           </button>
-          <label class="import-label">
-            ${loadTimeData.getString('daoHomeImport')}
-            <input type="file" accept="application/json" @change=${(event: Event) => this.import_(event)}>
-          </label>
+          ${this.renderImport_(false)}
+          <button data-test="view-source" @click=${() => this.openSource_()}>
+            ${loadTimeData.getString('daoHomeViewSource')}
+          </button>
           <button class="danger" data-test="reset-home"
-              @click=${() => this.pendingReset_ = true}>
+              @click=${() => this.projectAction_ = {kind: 'reset', revision}}>
             ${loadTimeData.getString('daoHomeReset')}
           </button>
         </div>
@@ -1157,10 +1304,40 @@ export class DaoHomeApp extends CrLitElement {
     `;
   }
 
+  private renderAuthorizedSites_() {
+    const {revision, connectors} = this.snapshot_!;
+    const grants = connectors.filter(connector => connector.granted);
+    return html`
+      <div class="scrim">
+        <section class="dialog" role="dialog" aria-modal="true"
+            aria-labelledby="authorized-sites-title">
+          <div class="panel-header">
+            <h2 id="authorized-sites-title">${loadTimeData.getString(
+                'daoHomeAuthorizedSites')}</h2>
+            <button class="icon-button" aria-label=${loadTimeData.getString('daoHomeClose')}
+                @click=${() => this.panel_ = null}>×</button>
+          </div>
+          <p>${loadTimeData.getString(grants.length ?
+              'daoHomeAuthorizedSitesDescription' : 'daoHomeNoAuthorizedSites')}</p>
+          ${grants.map(connector => html`
+            <div class="authorized-site">
+              <div>${connector.origins.join(', ')}<small>${connector.id}</small></div>
+              <button class="action" @click=${() => this.disconnect_(revision, connector.id)}>
+                ${loadTimeData.getString('daoHomeDisconnect')}
+              </button>
+            </div>
+          `)}
+        </section>
+      </div>
+    `;
+  }
+
   private renderPanel_() {
     if (!this.panel_) {
       return nothing;
     }
+    if (this.panel_ === 'sites') return this.renderAuthorizedSites_();
+    const revision = this.snapshot_!.revision;
     return html`
       <div class="scrim" @click=${(event: Event) => {
         if (event.target === event.currentTarget) this.panel_ = null;
@@ -1203,7 +1380,9 @@ export class DaoHomeApp extends CrLitElement {
             <div class="version-list">
               ${[...this.versions_].reverse().map((version, index) => html`
                 <button class="version-card" ?disabled=${index === 0}
-                    @click=${() => this.rollback_(version)}>
+                    @click=${() => this.projectAction_ = {
+                      kind: 'rollback', revision, version,
+                    }}>
                   <div>${version.summary}</div>
                   <div class="version-meta">${index === 0 ?
                     loadTimeData.getString('daoHomeCurrentVersion') :
@@ -1379,40 +1558,92 @@ export class DaoHomeApp extends CrLitElement {
     `;
   }
 
+  private renderProjectError_() {
+    const failure = this.projectFailure_;
+    if (!failure) return nothing;
+    const messages = {
+      import: 'daoHomeImportFailed',
+      export: 'daoHomeExportFailed',
+      reset: 'daoHomeResetFailed',
+      rollback: 'daoHomeRollbackFailed',
+      disconnect: 'daoHomeDisconnectFailed',
+    };
+    return html`
+      <section class="project-error" data-test=${failure + '-error'} role="alert">
+        ${loadTimeData.getString(messages[failure])}
+        <button class="icon-button" aria-label=${loadTimeData.getString('daoHomeClose')}
+            @click=${() => this.projectFailure_ = null}>×</button>
+      </section>
+    `;
+  }
+
   private renderConfirmation_() {
-    if (!this.pendingImport_ && !this.pendingRollback_ && !this.pendingReset_) {
-      return nothing;
-    }
-    const importing = Boolean(this.pendingImport_);
-    const resetting = this.pendingReset_;
+    const action = this.projectAction_;
+    if (!action) return nothing;
+    const resetting = action.kind === 'reset';
+    const labels: Record<ProjectAction['kind'], [string, string, string]> = {
+      import: action.revision ?
+          ['daoHomeConfirmImportTitle', 'daoHomeConfirmImportDescription', 'daoHomeImport'] :
+          ['daoHomeRestoreBackupTitle', 'daoHomeRestoreBackupDescription', 'daoHomeRestoreBackup'],
+      reset: ['daoHomeConfirmResetTitle', 'daoHomeConfirmResetDescription', 'daoHomeReset'],
+      rollback: ['daoHomeConfirmRestoreTitle', 'daoHomeConfirmRestoreDescription', 'daoHomeRollback'],
+      export: ['daoHomeExportLimitTitle', 'daoHomeExportLimitDescription', 'daoHomeExportCurrent'],
+    };
+    const [title, description, confirm] = labels[action.kind];
     return html`
       <div class="scrim">
         <section class="dialog" role="dialog" aria-modal="true"
-            data-test="project-confirmation">
-          <h2>${loadTimeData.getString(
-              importing ? 'daoHomeConfirmImportTitle' :
-              resetting ? 'daoHomeConfirmResetTitle' :
-                          'daoHomeConfirmRestoreTitle')}</h2>
-          <p>${loadTimeData.getString(
-              importing ? 'daoHomeConfirmImportDescription' :
-              resetting ? 'daoHomeConfirmResetDescription' :
-                          'daoHomeConfirmRestoreDescription')}</p>
+            aria-labelledby="project-action-title" data-test="project-confirmation">
+          <h2 id="project-action-title">${loadTimeData.getString(title)}</h2>
+          <p>${loadTimeData.getString(description)}</p>
+          ${action.kind === 'rollback' ? html`<p>${action.version.summary}</p>` : nothing}
           <div class="dialog-actions">
             <button class="action" data-test="cancel-project-action"
-                @click=${() => {
-              this.pendingImport_ = '';
-              this.pendingRollback_ = null;
-              this.pendingReset_ = false;
-            }}>${loadTimeData.getString('daoHomeCancel')}</button>
+                @click=${() => this.projectAction_ = null}>
+              ${loadTimeData.getString('daoHomeCancel')}
+            </button>
             <button class=${resetting ? 'action danger' : 'action primary'}
                 data-test=${resetting ? 'confirm-reset' : 'confirm-project-action'}
-                @click=${() => importing ? this.confirmImport_() :
-                    resetting ? this.confirmReset_() :
-                                this.confirmRollback_()}>${loadTimeData.getString(
-                    resetting ? 'daoHomeReset' : 'daoHomeConfirm')}</button>
+                @click=${() => this.confirmProjectAction_(action)}>
+              ${loadTimeData.getString(confirm)}
+            </button>
           </div>
         </section>
       </div>
+    `;
+  }
+
+  private renderScreenshotReview_(preview: PendingPreview) {
+    const decline = () => resolveHomeScreenshot(preview.requestId, false);
+    return html`
+      <div class="capture-shield"></div>
+      ${preview.reviewImage ? html`
+        <dialog class="dialog screenshot-review" aria-labelledby="share-title"
+            @cancel=${decline}>
+          <h2 id="share-title">${loadTimeData.getString('daoHomeShareImageTitle')}</h2>
+          <p>${loadTimeData.getString('daoHomeShareImageDescription')}</p>
+          <img src=${'data:image/png;base64,' + preview.reviewImage}
+              alt=${loadTimeData.getString('daoHomeShareImageAlt')}
+              @error=${decline}
+              @load=${(event: Event) => {
+                const img = event.currentTarget as HTMLImageElement;
+                const button = img.closest('dialog')?.querySelector<HTMLButtonElement>(
+                    '[data-test="share-image"]');
+                if (button && img.naturalWidth) button.disabled = false;
+              }}>
+          <div class="dialog-actions">
+            <button class="action" data-test="decline-image" autofocus @click=${decline}>
+              ${loadTimeData.getString('daoHomeCancel')}
+            </button>
+            <button class="action primary" data-test="share-image" disabled
+                @click=${(event: Event) => {
+                  if (event.isTrusted && preview === this.pendingPreview_) {
+                    resolveHomeScreenshot(preview.requestId, true);
+                  }
+                }}>${loadTimeData.getString('daoHomeShareImage')}</button>
+          </div>
+        </dialog>
+      ` : nothing}
     `;
   }
 
@@ -1423,11 +1654,16 @@ export class DaoHomeApp extends CrLitElement {
     }
     const entry = preview.entry.split('/').map(encodeURIComponent).join('/');
     return html`
-      <iframe class="${preview.retained ? 'preview-sandbox retained' : 'preview-sandbox'}"
+      <iframe class="${preview.retained ? 'preview-sandbox retained' :
+                          preview.captureForReview ? 'preview-sandbox inspected capture' :
+                          preview.inspect ? 'preview-sandbox inspected' : 'preview-sandbox'}"
+          ?inert=${preview.captureForReview}
+          tabindex=${preview.retained ? 0 : -1}
           data-test="preview-frame"
           src=${`chrome-untrusted://dao-home-app/preview/${preview.draftId}/${entry}`}
           sandbox="allow-scripts allow-forms"
           @load=${() => this.finishAgentPreviewLoad_()}></iframe>
+      ${preview.captureForReview ? this.renderScreenshotReview_(preview) : nothing}
     `;
   }
 
@@ -1490,12 +1726,19 @@ export class DaoHomeApp extends CrLitElement {
               ${loadTimeData.getString('daoHomeCreate')}
             </button>
             <button class="action" data-empty-action="history"
+                aria-describedby="history-scope"
                 @click=${() => openHomeAgent('history')}>
               ${loadTimeData.getString('daoHomeCreateFromHistory')}
             </button>
             ${this.renderExternalEditor_()}
           </div>
+          <p class="history-scope" id="history-scope">
+            ${loadTimeData.getString('daoHomeHistoryScope')}
+          </p>
+          ${this.renderImport_(true)}
         </main>
+        ${this.renderProjectError_()}
+        ${this.renderConfirmation_()}
         ${this.renderPreview_()}
         ${this.renderPermission_()}
       `;
@@ -1509,6 +1752,8 @@ export class DaoHomeApp extends CrLitElement {
               sandbox="allow-scripts"></iframe>
           <div class="canvas">
             <iframe data-test="project-frame" src=${this.frameUrl_()}
+                data-home-document=${this.snapshot_.selectionDocumentId}
+                data-home-revision=${this.snapshot_.revision}
                 sandbox="allow-scripts allow-forms"
                 @error=${() => this.runtimeFailed_ = true}></iframe>
             ${this.runtimeFailed_ ? html`
@@ -1530,16 +1775,7 @@ export class DaoHomeApp extends CrLitElement {
             ` : nothing}
           </div>
         ` : nothing}
-        ${this.importFailed_ ? html`
-          <section class="import-error" data-test="import-error" role="alert">
-            ${loadTimeData.getString('daoHomeImportFailed')}
-          </section>
-        ` : nothing}
-        ${this.resetFailed_ ? html`
-          <section class="reset-error" data-test="reset-error" role="alert">
-            ${loadTimeData.getString('daoHomeResetFailed')}
-          </section>
-        ` : nothing}
+        ${this.renderProjectError_()}
         <div class="toolbar">${this.renderMenu_()}</div>
         ${this.renderPanel_()}
         ${this.renderConfirmation_()}

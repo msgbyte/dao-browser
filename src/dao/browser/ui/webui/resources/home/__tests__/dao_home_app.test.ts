@@ -26,6 +26,7 @@ const bridge = vi.hoisted(() => ({
   openHomeAgent: vi.fn(),
   rollbackHome: vi.fn(),
   resetHome: vi.fn(),
+  revokeHomeConnector: vi.fn(),
   exportHome: vi.fn(),
   importHome: vi.fn(),
   cancelHomeSession: vi.fn(),
@@ -38,6 +39,7 @@ const bridge = vi.hoisted(() => ({
   resolveHomeMedia: vi.fn(),
   completeHomeAgentConnector: vi.fn(),
   notifyHomeAgentPreviewLoaded: vi.fn(),
+  resolveHomeScreenshot: vi.fn(),
   recordHomeRuntimeError: vi.fn(),
 }));
 
@@ -58,7 +60,6 @@ vi.mock('../home_bridge.js', () => bridge);
 type HomeApp = HTMLElement&{
   loading_: boolean;
   snapshot_: {hasProject: boolean; revision: string; entry: string}|null;
-  pendingImport_: string;
   readSource_: (path: string) => Promise<void>;
   updateComplete: Promise<boolean>;
 };
@@ -76,6 +77,18 @@ async function createApp(): Promise<HomeApp> {
     expect(app.shadowRoot!.querySelector('.loading')).toBeNull();
   });
   return app;
+}
+
+async function selectBackup(app: HomeApp, contents: string): Promise<void> {
+  const input = app.shadowRoot!.querySelector<HTMLInputElement>(
+      'input[type="file"]')!;
+  Object.defineProperty(input, 'files', {
+    value: [new File([contents], 'backup.json')],
+    configurable: true,
+  });
+  input.dispatchEvent(new Event('change'));
+  await vi.waitFor(() => expect(app.shadowRoot!.querySelector(
+      '[data-test="project-confirmation"]')).not.toBeNull());
 }
 
 describe('dao-home-app', () => {
@@ -223,6 +236,7 @@ describe('dao-home-app', () => {
        const app = await createApp();
        const frame = app.shadowRoot!.querySelector<HTMLIFrameElement>(
            '[data-test="project-frame"]')!;
+       Object.defineProperty(frame, 'contentWindow', {value: {postMessage: vi.fn()}});
 
        window.dispatchEvent(new MessageEvent('message', {
          source: frame.contentWindow,
@@ -257,6 +271,7 @@ describe('dao-home-app', () => {
     const app = await createApp();
     const frame = app.shadowRoot!.querySelector<HTMLIFrameElement>(
         '[data-test="project-frame"]')!;
+    Object.defineProperty(frame, 'contentWindow', {value: {postMessage: vi.fn()}});
 
     window.dispatchEvent(new MessageEvent('message', {
       source: frame.contentWindow,
@@ -316,6 +331,136 @@ describe('dao-home-app', () => {
        });
      });
 
+  it('restores a backup on an empty Home without starting an Agent', async () => {
+    const app = await createApp();
+    expect(app.shadowRoot!.textContent).toContain('daoHomeHistoryScope');
+    await selectBackup(app, '{}');
+    expect(app.shadowRoot!.textContent).toContain('daoHomeRestoreBackupTitle');
+    expect(bridge.importHome).not.toHaveBeenCalled();
+    bridge.importHome.mockResolvedValue({code: 'invalid', error: 'bad file'});
+    app.shadowRoot!.querySelector<HTMLButtonElement>(
+        '[data-test="confirm-project-action"]')!.click();
+    await vi.waitFor(() => expect(app.shadowRoot!.textContent)
+        .toContain('daoHomeImportFailed'));
+    expect(bridge.importHome).toHaveBeenCalledExactlyOnceWith('', '{}');
+    expect(bridge.openHomeAgent).not.toHaveBeenCalled();
+  });
+
+  it.each(['reset', 'rollback', 'import'])(
+      'cancels a pending %s if another user publishes', async action => {
+        const published = {
+          hasProject: true, revision: 'v1', entry: 'index.html', connectors: [],
+        };
+        bridge.getHomeSnapshot.mockResolvedValue(published);
+        bridge.getHomeVersions.mockResolvedValue([
+          {id: 'v0', summary: 'Initial'}, {id: 'v1', summary: 'New'},
+        ]);
+        const app = await createApp();
+        const root = app.shadowRoot!;
+        if (action === 'reset') {
+          root.querySelector<HTMLButtonElement>('[data-test="reset-home"]')!.click();
+        } else if (action === 'import') {
+          await selectBackup(app, '{}');
+        } else {
+          [...root.querySelectorAll('button')].find(
+              el => el.textContent.trim() === 'daoHomeVersionHistory')!.click();
+          await app.updateComplete;
+          root.querySelector<HTMLButtonElement>('.version-card:not(:disabled)')!.click();
+        }
+        await app.updateComplete;
+        const oldButton = root.querySelector<HTMLButtonElement>(
+            '[data-test="project-confirmation"] .dialog-actions button:last-child')!;
+        expect(oldButton).not.toBeNull();
+        bridge.getHomeSnapshot.mockResolvedValue({...published, revision: 'v2'});
+        bridge.addListener.mock.calls.find(
+            ([name]) => name === 'dao-home-project-changed')![1]();
+        await vi.waitFor(() => expect(app.snapshot_?.revision).toBe('v2'));
+        expect(root.querySelector('[data-test="project-confirmation"]')).toBeNull();
+        oldButton.click();
+        expect(bridge.resetHome).not.toHaveBeenCalled();
+        expect(bridge.rollbackHome).not.toHaveBeenCalled();
+        expect(bridge.importHome).not.toHaveBeenCalled();
+      });
+
+  it('never downloads an empty or failed export', async () => {
+    bridge.getHomeSnapshot.mockResolvedValue({
+      hasProject: true, revision: 'v1', entry: 'index.html', connectors: [],
+    });
+    const app = await createApp();
+    const download = vi.spyOn(HTMLAnchorElement.prototype, 'click')
+        .mockImplementation(() => {});
+    try {
+      for (const result of ['', {code: 'export_failed', error: 'private'}]) {
+        bridge.exportHome.mockResolvedValueOnce(result);
+        app.shadowRoot!.querySelector<HTMLButtonElement>(
+            '[data-test="export-home"]')!.click();
+        await vi.waitFor(() => expect(app.shadowRoot!.textContent)
+            .toContain('daoHomeExportFailed'));
+        expect(download).not.toHaveBeenCalled();
+      }
+    } finally {
+      download.mockRestore();
+    }
+  });
+
+  it('offers current-only export on a history limit, only after consent',
+     async () => {
+       bridge.getHomeSnapshot.mockResolvedValue({
+         hasProject: true, revision: 'v1', entry: 'index.html', connectors: [],
+       });
+       const app = await createApp();
+       const download = vi.spyOn(HTMLAnchorElement.prototype, 'click')
+           .mockImplementation(() => {});
+       const create = vi.fn(() => 'blob:test');
+       vi.stubGlobal('URL', class extends URL {
+         static override createObjectURL = create;
+         static override revokeObjectURL = vi.fn();
+       });
+       try {
+         bridge.exportHome
+             .mockResolvedValueOnce({code: 'quota_exceeded', error: 'limit'})
+             .mockResolvedValueOnce('{"kind":"dao-home-project"}');
+         app.shadowRoot!.querySelector<HTMLButtonElement>(
+             '[data-test="export-home"]')!.click();
+         await vi.waitFor(() => expect(app.shadowRoot!.textContent)
+             .toContain('daoHomeExportCurrent'));
+         expect(download).not.toHaveBeenCalled();
+         expect(bridge.exportHome).toHaveBeenCalledExactlyOnceWith(false);
+         app.shadowRoot!.querySelector<HTMLButtonElement>(
+             '[data-test="confirm-project-action"]')!.click();
+         await vi.waitFor(() => expect(download).toHaveBeenCalledOnce());
+         expect(bridge.exportHome).toHaveBeenLastCalledWith(true);
+         expect(create).toHaveBeenCalledOnce();
+       } finally {
+         vi.unstubAllGlobals();
+         download.mockRestore();
+       }
+     });
+
+  it('disconnects just the selected grant on the displayed revision',
+     async () => {
+       bridge.getHomeSnapshot.mockResolvedValue({
+         hasProject: true, revision: 'v1', entry: 'index.html',
+         connectors: [
+           {id: 'a', granted: true, origins: ['https://a.test']},
+           {id: 'b', granted: true, origins: ['https://b.test']},
+           {id: 'c', granted: false, origins: ['https://c.test']},
+         ],
+       });
+       bridge.revokeHomeConnector.mockResolvedValue({code: 'failed', error: 'private'});
+       const app = await createApp();
+       app.shadowRoot!.querySelector<HTMLButtonElement>(
+           '[data-test="authorized-sites"]')!.click();
+       await app.updateComplete;
+       const rows = app.shadowRoot!.querySelectorAll<HTMLElement>('.authorized-site');
+       expect(rows).toHaveLength(2);
+       expect(rows[1]!.textContent).toContain('https://b.test');
+       rows[1]!.querySelector('button')!.click();
+       expect(bridge.revokeHomeConnector).toHaveBeenCalledExactlyOnceWith('v1', 'b');
+       await vi.waitFor(() => expect(app.shadowRoot!.textContent)
+           .toContain('daoHomeDisconnectFailed'));
+     });
+
   it('shows a localized error when an import is rejected', async () => {
     bridge.getHomeSnapshot.mockResolvedValue({
       hasProject: true,
@@ -328,8 +473,7 @@ describe('dao-home-app', () => {
       error: 'Untrusted native error text',
     });
     const app = await createApp();
-    app.pendingImport_ = '{}';
-    await app.updateComplete;
+    await selectBackup(app, '{}');
     const confirm = await vi.waitFor(() => {
       const button = app.shadowRoot!.querySelector<HTMLButtonElement>(
           '[data-test="confirm-project-action"]');
@@ -488,6 +632,8 @@ describe('dao-home-app', () => {
 
        expect(dialog.textContent).toContain('example.test');
        expect(dialog.textContent).toContain('/feed');
+       expect(dialog.textContent).toContain('daoHomeResultBytesLimit:1,048,576');
+       expect(dialog.textContent).toContain('daoHomeItemLimit:100');
        dialog.querySelector<HTMLButtonElement>('[data-test="approve"]')!.click();
        await vi.waitFor(() => {
          expect(bridge.approveHomePermission).toHaveBeenCalledWith('permission-1');
@@ -816,6 +962,40 @@ describe('dao-home-app', () => {
     expect(build).not.toContain('preview_bootstrap');
   });
 
+  it('reviews only the requested screenshot and never shares it automatically', async () => {
+    const app = await createApp();
+    const listener = (name: string) =>
+        bridge.addListener.mock.calls.find(([event]) => event === name)?.[1];
+    // jsdom has no dialog top layer.
+    Object.defineProperty(HTMLDialogElement.prototype, 'showModal', {
+      configurable: true, value(this: HTMLDialogElement) { this.open = true; },
+    });
+    const requestId = 'shot-1';
+    listener('dao-home-agent-preview-request')({
+      requestId, entry: 'index.html', inspect: true, captureForReview: true,
+      draftId: '11111111-1111-4111-8111-111111111111',
+    });
+    await app.updateComplete;
+    expect(app.shadowRoot!.querySelector('.preview-sandbox.capture')).not.toBeNull();
+    const ready = listener('dao-home-screenshot-ready');
+    ready('replaced', 'AAAA');
+    await app.updateComplete;
+    expect(app.shadowRoot!.querySelector('dialog')).toBeNull();
+    ready(requestId, 'BBBB');
+    await app.updateComplete;
+    const review = app.shadowRoot!.querySelector('dialog')!;
+    Reflect.deleteProperty(HTMLDialogElement.prototype, 'showModal');
+    expect(review.open).toBe(true);
+    expect(review.querySelector('img')!.getAttribute('src')).toBe('data:image/png;base64,BBBB');
+    expect(review.querySelector<HTMLButtonElement>('[data-test=share-image]')!.disabled).toBe(true);
+    expect(bridge.resolveHomeScreenshot).not.toHaveBeenCalled();
+    review.querySelector<HTMLButtonElement>('[data-test=decline-image]')!.click();
+    expect(bridge.resolveHomeScreenshot).toHaveBeenCalledExactlyOnceWith(requestId, false);
+    listener('dao-home-agent-preview-ended')(requestId);
+    await app.updateComplete;
+    expect(app.shadowRoot!.querySelector('dialog')).toBeNull();
+  });
+
   it('keeps the trusted preview frame until native validation completes',
      async () => {
        const app = await createApp();
@@ -877,6 +1057,75 @@ describe('dao-home-app', () => {
          expect(app.shadowRoot!.querySelector('[data-test="preview-frame"]'))
              .toBeNull();
        });
+     });
+
+  it('waits for ordinary preview reads without routing published reads to the draft',
+     async () => {
+       bridge.getHomeSnapshot.mockResolvedValue({
+         hasProject: true, revision: 'published', entry: 'index.html', connectors: [],
+       });
+       const app = await createApp();
+       const request = bridge.addListener.mock.calls.find(
+           ([name]) => name === 'dao-home-agent-preview-request')!;
+       const draft = '11111111-1111-4111-8111-111111111111';
+       request[1]({requestId: 'inspection', draftId: draft,
+         entry: 'index.html', inspect: true});
+       await app.updateComplete;
+       const preview = app.shadowRoot!.querySelector<HTMLIFrameElement>(
+           '[data-test="preview-frame"]')!;
+       const published = app.shadowRoot!.querySelector<HTMLIFrameElement>(
+           '[data-test="project-frame"]')!;
+       expect(preview.classList.contains('inspected')).toBe(true);
+       const read = Promise.withResolvers<unknown[]>();
+       const media = Promise.withResolvers<unknown>();
+       bridge.resolveHomeMedia.mockReturnValueOnce(media.promise);
+       const collectDraft = vi.fn().mockReturnValueOnce(read.promise)
+           .mockRejectedValueOnce(new Error('Rejected source'));
+       const collect = vi.fn().mockResolvedValue([]);
+       (app as unknown as {connectorHost_: unknown}).connectorHost_ = {
+         handleMessage: vi.fn().mockResolvedValue(false), collect, collectDraft,
+         disconnect: vi.fn(),
+       };
+       const reply = vi.fn();
+       Object.defineProperty(preview, 'contentWindow', {value: {postMessage: reply}});
+       Object.defineProperty(published, 'contentWindow', {value: {postMessage: vi.fn()}});
+       const send = (frame: HTMLIFrameElement, revision: string, method: string,
+                     params: object, requestId = 'read') =>
+           window.dispatchEvent(new MessageEvent('message', {
+             source: frame.contentWindow, origin: 'null',
+             data: {daoHome: 1, requestId, revision, method, params},
+           }));
+       send(preview, draft, 'sources.collect', {connectorId: 'news'});
+       send(preview, draft, 'sources.collect', {connectorId: 'blocked'}, 'rejected');
+       const handle = 'dao-media:12345678-1234-4321-8123-123456789abc';
+       send(preview, draft, 'media.resolve', {handle}, 'media');
+       send(preview, draft, 'selection.set', {nodeId: 'hidden'});
+       send(preview, draft, 'navigation.openAction',
+            {actionId: 'link', url: 'https://example.test/'});
+       send(published, draft, 'sources.collect', {connectorId: 'wrong-context'});
+       send(preview, 'published', 'sources.collect', {connectorId: 'wrong-context'});
+       send(published, 'published', 'sources.collect', {connectorId: 'live'});
+       await vi.waitFor(() => expect(collectDraft).toHaveBeenCalledTimes(2));
+       expect(collectDraft).toHaveBeenCalledWith(
+           draft, 'news', {}, false, expect.any(Function));
+       expect(collect).toHaveBeenCalledExactlyOnceWith(
+           'live', {}, false, expect.any(Function));
+       expect(bridge.resolveHomeMedia).toHaveBeenCalledWith(handle, draft, false);
+       expect(bridge.openHomeNavigation).not.toHaveBeenCalled();
+       expect(bridge.setHomeSelection).not.toHaveBeenCalled();
+       preview.dispatchEvent(new Event('load'));
+       read.resolve([{title: 'Private card'}]);
+       await vi.waitFor(() => expect(reply).toHaveBeenCalledWith(
+           expect.objectContaining({result: [{title: 'Private card'}]}), '*'));
+       expect(bridge.notifyHomeAgentPreviewLoaded).not.toHaveBeenCalled();
+       media.resolve({mime: 'image/png', base64: 'AAAA'});
+       await vi.waitFor(() => expect(bridge.notifyHomeAgentPreviewLoaded)
+           .toHaveBeenCalledExactlyOnceWith(
+               'inspection', true, {succeeded: 1, failed: 1}));
+       send(preview, draft, 'runtime.report', {kind: 'error'});
+       await vi.waitFor(() => expect(bridge.recordHomeRuntimeError)
+           .toHaveBeenCalledWith(draft, 'error'));
+       expect(app.shadowRoot!.querySelector('[data-test="runtime-error"]')).toBeNull();
      });
 
   it('offers the active external editor and Stop before the first preview',

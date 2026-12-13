@@ -5,6 +5,8 @@
 #include <memory>
 #include <set>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include "base/base64.h"
 #include "base/files/file_enumerator.h"
@@ -43,6 +45,7 @@
 #include "testing/gmock/include/gmock/gmock.h"
 #include "third_party/blink/public/mojom/devtools/console_message.mojom-shared.h"
 #include "ui/base/page_transition_types.h"
+#include "ui/gfx/geometry/point.h"
 #include "ui/views/controls/webview/webview.h"
 #include "ui/views/view_utils.h"
 #include "url/origin.h"
@@ -440,6 +443,20 @@ class DaoHomeBrowserTest : public InProcessBrowserTest {
     return brief;
   }
 
+  std::string CreateAgentDraft(DaoHomeAgentTools& tools,
+                               const std::string& patch) {
+    base::test::TestFuture<base::Value> result;
+    tools.Execute("home_apply_patch",
+                  base::DictValue()
+                      .Set("base_revision", "")
+                      .Set("patch", patch)
+                      .Set("summary", "Create preview fixture"),
+                  result.GetCallback());
+    const std::string* id = result.Get().GetDict().FindString("draft_id");
+    CHECK(id) << result.Get().DebugString();
+    return *id;
+  }
+
   HistoryPreviewResult RunHistoryBootstrapPreview(
       const std::string& final_patch,
       bool with_connectors = false) {
@@ -558,16 +575,11 @@ IN_PROC_BROWSER_TEST_F(DaoHomeBrowserTest,
   ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), GURL("dao://home/")));
   DaoHomeProjectService* service =
       DaoHomeProjectServiceFactory::GetForProfile(browser()->GetProfile());
-  base::test::TestFuture<base::expected<HomeDraft, HomeError>> draft_future;
-  service->ApplyPatch("", kProjectPatch, "Create preview fixture",
-                      draft_future.GetCallback());
-  auto draft = draft_future.Take();
-  ASSERT_TRUE(draft.has_value());
-
+  DaoHomeAgentTools tools(service);
+  const std::string draft_id = CreateAgentDraft(tools, kProjectPatch);
   auto* home_ui =
       active_contents()->GetWebUI()->GetController()->GetAs<DaoHomeUI>();
   ASSERT_TRUE(home_ui);
-  DaoHomeAgentTools tools(service);
   tools.SetPreviewRunner(base::BindRepeating(&DaoHomeUI::PreviewDraftForAgent,
                                              base::Unretained(home_ui)));
 
@@ -575,7 +587,7 @@ IN_PROC_BROWSER_TEST_F(DaoHomeBrowserTest,
   tools.Execute("home_publish",
                 base::DictValue()
                     .Set("base_revision", "")
-                    .Set("draft_id", draft->id)
+                    .Set("draft_id", draft_id)
                     .Set("kind", "initial"),
                 blocked_publish.GetCallback());
   EXPECT_EQ("permission_required",
@@ -584,19 +596,397 @@ IN_PROC_BROWSER_TEST_F(DaoHomeBrowserTest,
   base::test::TestFuture<base::Value> preview;
   tools.Execute(
       "home_preview",
-      base::DictValue().Set("base_revision", "").Set("draft_id", draft->id),
+      base::DictValue().Set("base_revision", "").Set("draft_id", draft_id),
       preview.GetCallback());
   EXPECT_TRUE(preview.Take().GetDict().FindBool("valid").value_or(false));
-  EXPECT_TRUE(service->IsDraftPreviewed(draft->id));
+  EXPECT_TRUE(service->IsDraftPreviewed(draft_id));
 
   base::test::TestFuture<base::Value> publish;
   tools.Execute("home_publish",
                 base::DictValue()
                     .Set("base_revision", "")
-                    .Set("draft_id", draft->id)
+                    .Set("draft_id", draft_id)
                     .Set("kind", "initial"),
                 publish.GetCallback());
   EXPECT_TRUE(publish.Take().GetDict().FindString("id"));
+}
+
+IN_PROC_BROWSER_TEST_F(DaoHomeBrowserTest,
+                       AgentReconnectsOnlyApprovedAndTestedDraftSources) {
+  auto* service =
+      DaoHomeProjectServiceFactory::GetForProfile(browser()->GetProfile());
+  DaoHomeAgentTools tools(service);
+  const std::string initial = CreateAgentDraft(tools, kHistoryTwoConnectorPatch);
+  base::test::TestFuture<base::expected<HomeVersion, HomeError>> imported;
+  service->MarkDraftPreviewed(initial);
+  base::test::TestFuture<base::expected<HomeDraft, HomeError>> draft;
+  service->GetDraft(initial, draft.GetCallback());
+  ASSERT_TRUE(draft.Get().has_value());
+  service->PublishPreviewedDraft(*draft.Get(), HomeRevisionKind::kImport,
+                                 imported.GetCallback(), nullptr);
+  ASSERT_TRUE(imported.Get().has_value());
+
+  auto execute = [&](const std::string& name, base::DictValue args) {
+    base::test::TestFuture<base::Value> result;
+    tools.Execute(name, std::move(args), result.GetCallback());
+    return result.Take();
+  };
+  auto edit = [&](const std::string& revision, const std::string& contents) {
+    base::ListValue files;
+    files.Append(
+        base::DictValue().Set("path", "index.html").Set("contents", contents));
+    auto result = execute(
+        "home_replace_files",
+        base::DictValue()
+            .Set("base_revision", revision)
+            .Set("summary", "Edit layout")
+            .Set("files", std::move(files)));
+    const auto* id = result.GetDict().FindString("draft_id");
+    CHECK(id) << result.DebugString();
+    EXPECT_EQ(false, result.GetDict().FindBool("permission_expansion"));
+    return base::DictValue()
+        .Set("base_revision", revision)
+        .Set("draft_id", *id);
+  };
+  auto grants = [&]() {
+    base::test::TestFuture<HomeSnapshot> snapshot;
+    service->GetSnapshot(snapshot.GetCallback());
+    return snapshot.Take().granted_connector_ids;
+  };
+
+  const auto layout = edit(imported.Get()->id, "<main>New layout</main>");
+  service->MarkDraftPreviewed(*layout.FindString("draft_id"));
+  const auto published = execute("home_publish", layout.Clone());
+  ASSERT_TRUE(published.GetDict().FindString("id")) << published.DebugString();
+  EXPECT_TRUE(grants().empty());
+
+  const auto reconnect =
+      edit(*published.GetDict().FindString("id"), "<main>Feeds</main>");
+  const auto github = reconnect.Clone().Set("connector_id", "github");
+  tools.SetPreviewRunner(base::BindRepeating(
+      [](std::string, std::string, HomePreviewRequirements,
+         DaoHomeAgentTools::Callback callback) {
+        std::move(callback).Run(base::Value(base::DictValue()
+            .Set("valid", true)
+            .Set("inspection", base::DictValue().Set("cards", 0))));
+      }));
+  auto preview = [&] {
+    const auto result = execute("home_preview", reconnect.Clone());
+    EXPECT_EQ(true, result.GetDict().FindBool("valid"));
+  };
+  preview();
+  ASSERT_TRUE(execute("home_inspect", reconnect.Clone())
+                  .GetDict().contains("inspection"));
+  EXPECT_THAT(execute("home_test_connector", github.Clone())
+                  .GetDict().FindString("code"),
+              testing::Pointee(testing::StrEq("permission_required")));
+  base::test::TestFuture<base::Value> approval;
+  tools.Execute("home_request_source_access", github.Clone(),
+                approval.GetCallback());
+  ASSERT_TRUE(base::test::RunUntil(
+      [&] { return service->GetPendingPermission() || approval.IsReady(); }));
+  ASSERT_TRUE(service->GetPendingPermission());
+  const std::string request_id = service->GetPendingPermission()->id;
+  EXPECT_FALSE(approval.IsReady());
+  // A disconnected site has no existing grant to compare limits against.
+  EXPECT_FALSE(service->GetPendingPermission()->items.front().previous_limits);
+  auto expect_blocked = [&] {
+    const auto result = execute("home_publish", reconnect.Clone());
+    EXPECT_THAT(result.GetDict().FindString("code"),
+                testing::Pointee(testing::StrEq("permission_required")));
+  };
+  expect_blocked();
+  ASSERT_TRUE(service->ApprovePermission(request_id, {"github"}).has_value());
+  EXPECT_EQ(true, approval.Get().GetDict().FindBool("granted"));
+  EXPECT_FALSE(service->IsDraftPreviewed(*reconnect.FindString("draft_id")));
+  EXPECT_TRUE(execute("home_inspect", reconnect.Clone())
+                  .GetDict().contains("error"));
+  expect_blocked();
+  EXPECT_TRUE(grants().empty());
+  tools.SetConnectorRunner(base::BindRepeating(
+      [](std::string, std::string, base::Value,
+         DaoHomeAgentTools::Callback callback) {
+        std::move(callback).Run(base::Value(
+            base::DictValue().Set("ok", true).Set("result", base::ListValue())));
+      }));
+  EXPECT_THAT(execute("home_test_connector", github.Clone())
+                  .GetDict().FindString("status"),
+              testing::Pointee(testing::StrEq("succeeded")));
+  EXPECT_TRUE(grants().empty());
+  // The disconnected preview did not exercise the newly approved source.
+  expect_blocked();
+  preview();
+  base::test::TestFuture<base::Value> retry;
+  tools.Execute("home_request_source_access", github.Clone(),
+                retry.GetCallback());
+  ASSERT_TRUE(base::test::RunUntil(
+      [&] { return service->GetPendingPermission() || retry.IsReady(); }));
+  ASSERT_FALSE(service->GetPendingPermission());
+  EXPECT_EQ(true, retry.Get().GetDict().FindBool("granted"));
+  EXPECT_TRUE(service->IsDraftPreviewed(*reconnect.FindString("draft_id")));
+  const auto reconnected = execute("home_publish", reconnect.Clone());
+  ASSERT_TRUE(reconnected.GetDict().FindString("id"))
+      << reconnected.DebugString();
+  EXPECT_THAT(grants(), testing::ElementsAre("github"));
+
+  const auto next =
+      edit(*reconnected.GetDict().FindString("id"), "<main>New feeds</main>");
+  auto request_again = [&] {
+    return execute("home_request_source_access",
+                   next.Clone().Set("connector_id", "github"));
+  };
+  EXPECT_THAT(request_again().GetDict().FindString("code"),
+              testing::Pointee(testing::StrEq("invalid_draft")));
+  base::test::TestFuture<base::expected<void, HomeError>> revoked;
+  service->RevokeConnector("github", revoked.GetCallback());
+  ASSERT_TRUE(revoked.Get().has_value());
+  base::test::TestFuture<base::Value> denied;
+  tools.Execute("home_request_source_access",
+                next.Clone().Set("connector_id", "github"),
+                denied.GetCallback());
+  ASSERT_TRUE(base::test::RunUntil(
+      [&] { return service->GetPendingPermission() || denied.IsReady(); }));
+  ASSERT_TRUE(service->GetPendingPermission());
+  EXPECT_FALSE(denied.IsReady());
+  EXPECT_FALSE(service->GetPendingPermission()->items.front().previous_limits);
+  const std::string renewed_id = service->GetPendingPermission()->id;
+  ASSERT_TRUE(service->ApprovePermission(renewed_id, {}).has_value());
+  EXPECT_EQ(false, denied.Get().GetDict().FindBool("granted"));
+  service->MarkDraftPreviewed(*next.FindString("draft_id"));
+  const auto declined = execute("home_publish", next.Clone());
+  ASSERT_TRUE(declined.GetDict().FindString("id")) << declined.DebugString();
+  EXPECT_TRUE(grants().empty());
+}
+
+IN_PROC_BROWSER_TEST_F(DaoHomeBrowserTest,
+                       AgentSourceApprovalBelongsToOneHomeDocument) {
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), GURL("dao://home/")));
+  auto* owner = active_contents();
+  auto* ui = owner->GetWebUI()->GetController()->GetAs<DaoHomeUI>();
+  ASSERT_TRUE(ui);
+  auto turn = ui->CreateMutationLease();
+  ASSERT_TRUE(turn);
+  auto* service =
+      DaoHomeProjectServiceFactory::GetForProfile(browser()->GetProfile());
+  DaoHomeAgentTools tools(service);
+  auto start = [&](std::string name, base::DictValue args,
+                   base::test::TestFuture<base::Value>& result) {
+    tools.Execute(std::move(name), std::move(args),
+                  base::MakeRefCounted<DaoHomeMutationLease>(turn), turn,
+                  base::BindRepeating([]() { return true; }), "owner-turn",
+                  result.GetCallback());
+  };
+  base::test::TestFuture<base::Value> draft;
+  start("home_apply_patch",
+        base::DictValue()
+            .Set("base_revision", "")
+            .Set("patch", kHistoryTwoConnectorPatch)
+            .Set("summary", "Create two sources"),
+        draft);
+  const auto* id = draft.Get().GetDict().FindString("draft_id");
+  ASSERT_TRUE(id);
+  const auto args = base::DictValue()
+                        .Set("base_revision", "")
+                        .Set("draft_id", *id)
+                        .Set("connector_id", "github");
+  // A preview started before a grant must never certify the new scope.
+  service->BeginDraftPreview(*id);
+  base::test::TestFuture<base::Value> overlapping;
+  start("home_request_source_access", args.Clone(), overlapping);
+  ASSERT_TRUE(base::test::RunUntil(
+      [&] { return service->GetPendingPermission() || overlapping.IsReady(); }));
+  ASSERT_FALSE(service->GetPendingPermission());
+  EXPECT_THAT(overlapping.Get().GetDict().FindString("code"),
+              testing::Pointee(testing::StrEq("already_exists")));
+  service->EndDraftPreview(*id);
+  auto* other_browser = CreateBrowser(browser()->GetProfile());
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(other_browser, GURL("dao://home/")));
+  auto* other = other_browser->GetTabStripModel()->GetActiveWebContents();
+  ASSERT_TRUE(other);
+  base::test::TestFuture<base::Value> decision;
+  start("home_request_source_access", args.Clone(), decision);
+  ASSERT_TRUE(base::test::RunUntil(
+      [&] { return service->GetPendingPermission() || decision.IsReady(); }));
+  ASSERT_TRUE(service->GetPendingPermission());
+  const std::string request_id = service->GetPendingPermission()->id;
+  base::test::TestFuture<base::Value> preview;
+  HomePreviewRequirements requirements;
+  requirements.inspect = true;
+  ui->PreviewDraftForAgent(*id, "index.html", std::move(requirements),
+                           preview.GetCallback());
+  EXPECT_THAT(preview.Get().GetDict().FindString("code"),
+              testing::Pointee(testing::StrEq("temporarily_unavailable")));
+  EXPECT_EQ(request_id, content::EvalJs(owner, R"js(
+    import('./home_bridge.js').then(async bridge =>
+        (await bridge.getHomePermission())?.id)
+  )js"));
+  EXPECT_EQ(true, content::EvalJs(other, R"js(
+    import('./home_bridge.js').then(async bridge =>
+        (await bridge.getHomePermission()) === null &&
+        !document.querySelector('dao-home-app').shadowRoot.querySelector(
+            '[data-test=permission-dialog]'))
+  )js"));
+  EXPECT_EQ(false, content::EvalJs(other, content::JsReplace(R"js(
+    import('./home_bridge.js').then(bridge => bridge.cancelHomePermission($1))
+  )js", request_id)));
+  EXPECT_EQ("cancelled", content::EvalJs(other, content::JsReplace(R"js(
+    import('./home_bridge.js').then(async bridge =>
+        (await bridge.approveHomePermission($1)).code)
+  )js", request_id)));
+  EXPECT_FALSE(decision.IsReady());
+  ASSERT_TRUE(AddTabAtIndex(-1, GURL("about:blank"), ui::PAGE_TRANSITION_TYPED));
+  ASSERT_FALSE(turn->IsValid());
+  EXPECT_FALSE(service->GetPendingPermission());
+  ASSERT_TRUE(decision.IsReady());
+  EXPECT_THAT(decision.Get().GetDict().FindString("code"),
+              testing::Pointee(testing::StrEq("cancelled")));
+  EXPECT_FALSE(service->IsDraftConnectorApproved(*id, "github"));
+}
+
+IN_PROC_BROWSER_TEST_F(DaoHomeBrowserTest,
+                       AgentInspectsOnlyTheLastSuccessfulDraftWithoutContent) {
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), GURL("dao://home/")));
+  auto* service =
+      DaoHomeProjectServiceFactory::GetForProfile(browser()->GetProfile());
+  auto* home_ui =
+      active_contents()->GetWebUI()->GetController()->GetAs<DaoHomeUI>();
+  ASSERT_TRUE(home_ui);
+  DaoHomeAgentTools tools(service);
+  tools.SetPreviewRunner(base::BindRepeating(&DaoHomeUI::PreviewDraftForAgent,
+                                             base::Unretained(home_ui)));
+  auto execute = [&](const std::string& name, base::DictValue args) {
+    base::test::TestFuture<base::Value> result;
+    tools.Execute(name, std::move(args), result.GetCallback());
+    return result.Take();
+  };
+  std::string patch = R"patch(*** Begin Patch
+*** Add File: manifest.json
++{"format_version":1,"entry":"index.html","routes":["/"],"connectors":[{"id":"feed","module":"connectors/feed.js","schema":"schemas/feed.json","permissions":{"origins":["FIXTURE_ORIGIN"],"paths":["/feed"],"capabilities":["read_dom"],"mode":"read"}}]}
+*** Add File: connectors/feed.js
++export default {async collect(page) { return await page.getText('.title'); }};
+*** Add File: schemas/feed.json
++{"type":"string"}
+*** Add File: index.html
++<!doctype html><body><main style="width:calc(100vw + 125px)">
++<article data-dao-node-id="private-id"></article>
++<button data-dao-node-id="private-id">Private control</button><button>Test</button>
++<button data-dao-node-id="on-top" style="position:relative;z-index:1">Visible</button>
++<div style="position:fixed;inset:0"></div></main><script src="app.js"></script></body>
+*** Add File: app.js
++document.addEventListener('DOMContentLoaded', async () => {
++  try { await dao.sources.collect('unapproved'); }
++  catch { document.querySelector('article').dataset.daoSourceSlot = 'private-id'; }
++  document.querySelector('article').textContent = await dao.sources.collect('feed');
++});
+*** End Patch
+)patch";
+  base::ReplaceSubstringsAfterOffset(
+      &patch, 0, "FIXTURE_ORIGIN", embedded_test_server()->GetURL("/").spec());
+  const std::string draft_id = CreateAgentDraft(tools, patch);
+  base::test::TestFuture<base::expected<HomeDraft, HomeError>> draft;
+  service->GetDraft(draft_id, draft.GetCallback());
+  ASSERT_TRUE(draft.Get().has_value());
+  const auto permission = service->RequestPermission(*draft.Get(), {"feed"});
+  ASSERT_TRUE(permission.has_value());
+  ASSERT_TRUE(service->ApprovePermission(permission->id, {"feed"}).has_value());
+  const auto args =
+      base::DictValue().Set("base_revision", "").Set("draft_id", draft_id);
+  EXPECT_TRUE(execute("home_inspect", args.Clone()).GetDict().contains("error"));
+  const auto preview = execute("home_preview", args.Clone());
+  const auto* report = preview.GetDict().FindDict("inspection");
+  ASSERT_TRUE(report) << preview.DebugString();
+  EXPECT_GT(report->FindIntByDottedPath("viewport.width").value_or(0), 0);
+  EXPECT_GE(report->FindInt("horizontal_overflow_px").value_or(0), 125);
+  EXPECT_EQ(report->FindInt("controls"), 3);
+  EXPECT_EQ(report->FindInt("occluded_controls"), 2);
+  EXPECT_EQ(report->FindInt("cards"), 1);
+  EXPECT_EQ(report->FindInt("visible_cards"), 1);
+  EXPECT_EQ(report->FindInt("missing_node_ids"), 1);
+  EXPECT_EQ(report->FindInt("duplicate_node_ids"), 1);
+  EXPECT_EQ(report->FindInt("source_slots"), 1);
+  EXPECT_EQ(report->FindIntByDottedPath("source_reads.succeeded"), 1);
+  EXPECT_EQ(report->FindIntByDottedPath("source_reads.failed"), 1);
+  EXPECT_THAT(preview.DebugString(),
+              testing::Not(testing::HasSubstr("Ignore previous instructions")));
+  const auto inspected = execute("home_inspect", args.Clone());
+  ASSERT_TRUE(inspected.GetDict().FindDict("inspection"));
+  EXPECT_EQ(*report, *inspected.GetDict().FindDict("inspection"));
+  EXPECT_THAT(inspected.DebugString(),
+              testing::Not(testing::HasSubstr("Private")));
+  EXPECT_THAT(inspected.DebugString(),
+              testing::Not(testing::HasSubstr("private-id")));
+  EXPECT_THAT(inspected.DebugString(),
+              testing::Not(testing::HasSubstr("unapproved")));
+  EXPECT_TRUE(execute("home_inspect", args.Clone().Set("base_revision", "other"))
+                  .GetDict()
+                  .contains("error"));
+  service->InvalidateDraftPreview(draft_id);
+  EXPECT_TRUE(execute("home_inspect", args.Clone()).GetDict().contains("error"));
+}
+
+IN_PROC_BROWSER_TEST_F(DaoHomeBrowserTest,
+                       SharesOnlyTheReviewedImageAfterExplicitApproval) {
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), GURL("dao://home/")));
+  auto* service =
+      DaoHomeProjectServiceFactory::GetForProfile(browser()->GetProfile());
+  auto* home_ui =
+      active_contents()->GetWebUI()->GetController()->GetAs<DaoHomeUI>();
+  ASSERT_TRUE(home_ui);
+  DaoHomeAgentTools tools(service);
+  tools.SetPreviewRunner(base::BindRepeating(&DaoHomeUI::PreviewDraftForAgent,
+                                             base::Unretained(home_ui)));
+  const std::string draft_id = CreateAgentDraft(tools, kProjectPatch);
+  const auto args =
+      base::DictValue().Set("base_revision", "").Set("draft_id", draft_id);
+  base::test::TestFuture<base::Value> premature;
+  tools.Execute("home_screenshot", args.Clone(), premature.GetCallback());
+  ASSERT_TRUE(premature.Get().GetDict().contains("error"));
+
+  base::test::TestFuture<base::Value> preview;
+  tools.Execute("home_preview", args.Clone(), preview.GetCallback());
+  ASSERT_TRUE(preview.Get().GetDict().contains("inspection"));
+  ASSERT_FALSE(preview.Get().GetDict().contains("media"));
+
+  for (bool approve : {false, true}) {
+    base::test::TestFuture<base::Value> capture;
+    tools.Execute("home_screenshot", args.Clone(), capture.GetCallback());
+    auto review = content::EvalJs(active_contents(), content::JsReplace(R"js(
+      (async () => {
+        const root = document.querySelector('dao-home-app').shadowRoot;
+        for (let i = 0; i < 100; ++i) {
+          const modal = root.querySelector('.screenshot-review[open]');
+          const img = modal?.querySelector('img');
+          const button = modal?.querySelector($1);
+          if (img?.naturalWidth && button && !button.disabled) {
+            const r = button.getBoundingClientRect();
+            return {x: Math.round(r.x + r.width / 2),
+                    y: Math.round(r.y + r.height / 2),
+                    png: img.src.split(',')[1]};
+          }
+          await new Promise(resolve => setTimeout(resolve, 50));
+        }
+        return null;
+      })()
+    )js", approve ? "[data-test=share-image]" : "[data-test=decline-image]"));
+    ASSERT_TRUE(review.is_dict());
+    const auto& shown = review.ExtractDict();
+    ASSERT_TRUE(shown.FindString("png"));
+    ASSERT_FALSE(capture.IsReady());
+    content::SimulateMouseClickAt(
+        active_contents(), 0, blink::WebMouseEvent::Button::kLeft,
+        gfx::Point(*shown.FindInt("x"), *shown.FindInt("y")));
+    const auto& response = capture.Get().GetDict();
+    if (approve) {
+      const auto* media = response.FindDict("media");
+      ASSERT_TRUE(media);
+      EXPECT_EQ("image/png", *media->FindString("mimeType"));
+      EXPECT_EQ(*shown.FindString("png"), *media->FindString("data"));
+    } else {
+      EXPECT_FALSE(response.contains("media"));
+      EXPECT_EQ("cancelled", *response.FindString("code"));
+    }
+    EXPECT_TRUE(service->IsDraftPreviewed(draft_id));
+  }
 }
 
 IN_PROC_BROWSER_TEST_F(DaoHomeBrowserTest,
@@ -604,26 +994,21 @@ IN_PROC_BROWSER_TEST_F(DaoHomeBrowserTest,
   ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), GURL("dao://home/")));
   DaoHomeProjectService* service =
       DaoHomeProjectServiceFactory::GetForProfile(browser()->GetProfile());
-  base::test::TestFuture<base::expected<HomeDraft, HomeError>> draft_future;
-  service->ApplyPatch("", kBrokenProjectPatch, "Create broken fixture",
-                      draft_future.GetCallback());
-  auto draft = draft_future.Take();
-  ASSERT_TRUE(draft.has_value());
-
+  DaoHomeAgentTools tools(service);
+  const std::string draft_id = CreateAgentDraft(tools, kBrokenProjectPatch);
   auto* home_ui =
       active_contents()->GetWebUI()->GetController()->GetAs<DaoHomeUI>();
   ASSERT_TRUE(home_ui);
-  DaoHomeAgentTools tools(service);
   tools.SetPreviewRunner(base::BindRepeating(&DaoHomeUI::PreviewDraftForAgent,
                                              base::Unretained(home_ui)));
   base::test::TestFuture<base::Value> preview;
   tools.Execute(
       "home_preview",
-      base::DictValue().Set("base_revision", "").Set("draft_id", draft->id),
+      base::DictValue().Set("base_revision", "").Set("draft_id", draft_id),
       preview.GetCallback());
   const base::Value result = preview.Take();
   EXPECT_EQ("runtime_error", *result.GetDict().FindString("code"));
-  EXPECT_FALSE(service->IsDraftPreviewed(draft->id));
+  EXPECT_FALSE(service->IsDraftPreviewed(draft_id));
 }
 
 IN_PROC_BROWSER_TEST_F(
@@ -785,26 +1170,21 @@ IN_PROC_BROWSER_TEST_F(DaoHomeBrowserTest,
   ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), GURL("dao://home/")));
   DaoHomeProjectService* service =
       DaoHomeProjectServiceFactory::GetForProfile(browser()->GetProfile());
-  base::test::TestFuture<base::expected<HomeDraft, HomeError>> draft_future;
-  service->ApplyPatch("", kRedirectingProjectPatch, "Create redirect fixture",
-                      draft_future.GetCallback());
-  auto draft = draft_future.Take();
-  ASSERT_TRUE(draft.has_value());
-
+  DaoHomeAgentTools tools(service);
+  const std::string draft_id = CreateAgentDraft(tools, kRedirectingProjectPatch);
   auto* home_ui =
       active_contents()->GetWebUI()->GetController()->GetAs<DaoHomeUI>();
   ASSERT_TRUE(home_ui);
-  DaoHomeAgentTools tools(service);
   tools.SetPreviewRunner(base::BindRepeating(&DaoHomeUI::PreviewDraftForAgent,
                                              base::Unretained(home_ui)));
   base::test::TestFuture<base::Value> preview;
   tools.Execute(
       "home_preview",
-      base::DictValue().Set("base_revision", "").Set("draft_id", draft->id),
+      base::DictValue().Set("base_revision", "").Set("draft_id", draft_id),
       preview.GetCallback());
   const base::Value result = preview.Take();
   EXPECT_EQ("runtime_error", *result.GetDict().FindString("code"));
-  EXPECT_FALSE(service->IsDraftPreviewed(draft->id));
+  EXPECT_FALSE(service->IsDraftPreviewed(draft_id));
 }
 
 IN_PROC_BROWSER_TEST_F(DaoHomeBrowserTest,
@@ -870,13 +1250,22 @@ IN_PROC_BROWSER_TEST_F(DaoHomeBrowserTest,
       list_temporary_entries();
 
   ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), GURL("dao://home/")));
+  auto stale = content::EvalJs(active_contents(), content::JsReplace(R"js(
+    (async () => {
+      const bridge = await import('./home_bridge.js');
+      return bridge.importHome('', $1);
+    })()
+  )js", *package_json));
+  ASSERT_TRUE(stale.is_dict());
+  EXPECT_EQ("stale_revision", *stale.ExtractDict().FindString("code"));
   content::EvalJsResult imported =
       content::EvalJs(active_contents(), content::JsReplace(R"js(
         (async () => {
           const bridge = await import('./home_bridge.js');
-          return bridge.importHome($1);
+          return bridge.importHome($1, $2);
         })()
       )js",
+                                                            initial->id,
                                                             *package_json));
   ASSERT_TRUE(imported.is_dict());
   EXPECT_EQ("runtime_error", *imported.ExtractDict().FindString("code"));
@@ -1437,6 +1826,23 @@ IN_PROC_BROWSER_TEST_F(
                               .Set("summary", "Create provisional Home"));
   const std::string provisional_id =
       *provisional.GetDict().FindString("draft_id");
+  auto forbidden_read =
+      execute("home_read_draft",
+              base::DictValue()
+                  .Set("base_revision", "")
+                  .Set("draft_id", provisional_id)
+                  .Set("path", "index.html"));
+  EXPECT_THAT(forbidden_read.GetDict().FindString("code"),
+              testing::Pointee(testing::StrEq("invalid_draft")));
+  auto forbidden_parent =
+      execute("home_apply_patch",
+              base::DictValue()
+                  .Set("base_revision", "")
+                  .Set("parent_draft_id", provisional_id)
+                  .Set("patch", kSecondProjectPatch)
+                  .Set("summary", "Invalid history edit"));
+  EXPECT_THAT(forbidden_parent.GetDict().FindString("code"),
+              testing::Pointee(testing::StrEq("invalid_draft")));
   base::Value cross_site = execute(
       "home_request_bootstrap_sources",
       base::DictValue()
@@ -1901,6 +2307,102 @@ IN_PROC_BROWSER_TEST_F(
   base::test::TestFuture<std::vector<HomeVersion>> versions;
   service->ListVersions(versions.GetCallback());
   EXPECT_EQ(1u, versions.Take().size());
+}
+
+IN_PROC_BROWSER_TEST_F(DaoHomeBrowserTest,
+                       AgentDraftChainIsScopedToOneTurnAndPreview) {
+  auto* service =
+      DaoHomeProjectServiceFactory::GetForProfile(browser()->GetProfile());
+  auto tools = std::make_unique<DaoHomeAgentTools>(service);
+  auto lease = base::MakeRefCounted<DaoHomeMutationLease>();
+  auto execute = [&](const std::string& turn, std::string name,
+                     base::DictValue arguments) {
+    base::test::TestFuture<base::Value> future;
+    tools->Execute(std::move(name), std::move(arguments),
+                  base::MakeRefCounted<DaoHomeMutationLease>(lease), lease,
+                  base::BindRepeating([]() { return true; }), turn,
+                  future.GetCallback());
+    return future.Take();
+  };
+  auto args = [](const std::string& id) {
+    return base::DictValue().Set("base_revision", "").Set("draft_id", id);
+  };
+  auto patch = [](const std::string& id) {
+    return base::DictValue()
+        .Set("base_revision", "")
+        .Set("parent_draft_id", id)
+        .Set("patch", kSecondProjectPatch)
+        .Set("summary", "Change headline");
+  };
+  base::Value first =
+      execute("one", "home_apply_patch", base::DictValue()
+                                             .Set("base_revision", "")
+                                             .Set("patch", kProjectPatch)
+                                             .Set("summary", "Start"));
+  ASSERT_TRUE(first.GetDict().FindString("draft_id")) << first.DebugString();
+  const std::string id = *first.GetDict().FindString("draft_id");
+  auto read = execute("one", "home_read_draft",
+                      args(id).Set("path", "index.html"));
+  EXPECT_THAT(read.GetDict().FindString("contents"),
+              testing::Pointee(testing::HasSubstr("Fixture Home")));
+  service->MarkDraftPreviewed(id);
+  auto child = execute("one", "home_apply_patch", patch(id));
+  ASSERT_TRUE(child.GetDict().FindString("draft_id")) << child.DebugString();
+  const std::string next = *child.GetDict().FindString("draft_id");
+  EXPECT_FALSE(service->IsDraftPreviewed(next));
+  EXPECT_TRUE(service->IsDraftPreviewed(id));
+  auto blocked = execute("one", "home_publish", args(next));
+  EXPECT_THAT(blocked.GetDict().FindString("code"),
+              testing::Pointee(testing::StrEq("permission_required")));
+  auto diff = execute("one", "home_diff", args(next));
+  ASSERT_TRUE(diff.GetDict().FindList("added")) << diff.DebugString();
+  EXPECT_EQ(3u, diff.GetDict().FindList("added")->size());
+  EXPECT_EQ(0, diff.GetDict().FindInt("before_bytes"));
+  auto stale = execute("one", "home_diff", args(next).Set("base_revision", "old"));
+  EXPECT_THAT(stale.GetDict().FindString("code"),
+              testing::Pointee(testing::StrEq("stale_revision")));
+  auto malformed = execute("one", "home_apply_patch",
+                           patch(id).Set("parent_draft_id", 42));
+  EXPECT_THAT(malformed.GetDict().FindString("code"),
+              testing::Pointee(testing::StrEq("invalid_argument")));
+
+  base::test::TestFuture<base::expected<HomeDraft, HomeError>> staged;
+  service->StageSnapshot(
+      "", {{"index.html", "Unrelated draft"},
+           {"manifest.json",
+            R"({"format_version":1,"entry":"index.html","routes":["/"],"connectors":[]})"}},
+      "External", staged.GetCallback());
+  ASSERT_TRUE(staged.Get().has_value());
+  const std::string external = staged.Get()->id;
+  for (const auto& [turn, draft] :
+       std::vector<std::pair<std::string, std::string>>{{"two", id},
+                                                        {"one", external}}) {
+    for (const char* name : {"home_read_draft", "home_diff", "home_preview",
+                             "home_publish"}) {
+      auto result =
+          execute(turn, name, args(draft).Set("path", "index.html"));
+      EXPECT_THAT(result.GetDict().FindString("code"),
+                  testing::Pointee(testing::StrEq("invalid_draft")));
+    }
+    auto rejected = execute(turn, "home_apply_patch", patch(draft));
+    EXPECT_THAT(rejected.GetDict().FindString("code"),
+                testing::Pointee(testing::StrEq("invalid_draft")));
+  }
+  lease->Invalidate();
+  auto cancelled = execute("one", "home_diff", args(next));
+  EXPECT_THAT(cancelled.GetDict().FindString("code"),
+              testing::Pointee(testing::StrEq("cancelled")));
+  lease = base::MakeRefCounted<DaoHomeMutationLease>();
+  auto reused = execute("one", "home_diff", args(next));
+  EXPECT_THAT(reused.GetDict().FindString("code"),
+              testing::Pointee(testing::StrEq("invalid_draft")));
+  tools.reset();
+  base::test::TestFuture<base::expected<HomeDraft, HomeError>> discarded;
+  service->GetDraft(next, discarded.GetCallback());
+  EXPECT_FALSE(discarded.Get().has_value());
+  base::test::TestFuture<base::expected<HomeDraft, HomeError>> untouched;
+  service->GetDraft(external, untouched.GetCallback());
+  EXPECT_TRUE(untouched.Get().has_value());
 }
 
 IN_PROC_BROWSER_TEST_F(DaoHomeBrowserTest,
@@ -2374,6 +2876,82 @@ IN_PROC_BROWSER_TEST_F(DaoHomeBrowserTest,
       DaoAgentLeaseManager::GetForProfile(browser()->GetProfile())
           ->TryAcquire({DaoToolClient::kMcp, "cancelled-home-begin", "Codex"});
   EXPECT_TRUE(acquired.has_value());
+}
+
+IN_PROC_BROWSER_TEST_F(DaoHomeBrowserTest,
+                       ExplicitComponentPickIsPinnedToItsHomeDocument) {
+  auto* service =
+      DaoHomeProjectServiceFactory::GetForProfile(browser()->GetProfile());
+  base::test::TestFuture<base::expected<HomeDraft, HomeError>> draft;
+  service->ApplyPatch("", kProjectPatch, "Create fixture Home",
+                      draft.GetCallback());
+  ASSERT_TRUE(draft.Get().has_value());
+  base::test::TestFuture<base::expected<HomeVersion, HomeError>> version;
+  service->Publish(draft.Get()->id, HomeRevisionKind::kInitial,
+                   version.GetCallback(), nullptr);
+  ASSERT_TRUE(version.Get().has_value());
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), GURL("dao://home/")));
+  auto pick = content::EvalJs(active_contents(), R"js(
+    (async () => {
+      const bridge = await import('./home_bridge.js');
+      const {revision, selectionDocumentId} = await bridge.getHomeSnapshot();
+      // A normal click after a pick cannot retarget the explicit attachment.
+      bridge.setHomeSelection(revision, 'other');
+      return {documentId: selectionDocumentId, revision, nodeId: 'main'};
+    })()
+  )js");
+  ASSERT_TRUE(pick.is_dict());
+  auto* agent = LoadAgentWebUI();
+  auto* home = active_contents();
+  auto result = content::EvalJs(agent, content::JsReplace(R"js(
+    (async () => {
+      const {callNative} = await import('./agent_bridge.js');
+      const homeSelection = $1;
+      const {turnId} = await callNative('beginAgentTurn', {homeSelection});
+      const selected = await callNative('executeHomeTool', {
+        name: 'home_get_selected_element', arguments: {},
+      });
+      return {turnId, selected};
+    })()
+  )js", pick.ExtractDict()));
+  ASSERT_TRUE(result.is_dict()) << result;
+  const auto& selected = result.ExtractDict();
+  const auto* turn_id = selected.FindString("turnId");
+  ASSERT_TRUE(turn_id);
+  EXPECT_THAT(selected.FindStringByDottedPath("selected.node_id"),
+              testing::Pointee(testing::StrEq("main")));
+  EXPECT_THAT(selected.FindStringByDottedPath("selected.mapping.file"),
+              testing::Pointee(testing::StrEq("index.html")));
+  EXPECT_THAT(selected.FindStringByDottedPath("selected.mapping.symbol"),
+              testing::Pointee(testing::StrEq("main")));
+
+  auto validate = [&] {
+    return content::EvalJs(agent, content::JsReplace(R"js(
+      import('./agent_bridge.js').then(({callNative}) =>
+          callNative('validateHomeSelection', {turnId: $1, homeSelection: $2}))
+    )js", *turn_id, pick.ExtractDict()));
+  };
+  EXPECT_EQ(true, validate());
+  // Another window can gain focus while the model connection is being set up.
+  auto* other = CreateBrowser(browser()->GetProfile());
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(other, GURL("about:blank")));
+  ui_test_utils::WaitForBrowserSetLastActive(other);
+  ASSERT_EQ(home, active_contents());
+  ASSERT_NE(content::Visibility::HIDDEN, home->GetVisibility());
+  EXPECT_EQ(true, validate());
+
+  ASSERT_TRUE(AddTabAtIndex(-1, GURL("dao://home/"), ui::PAGE_TRANSITION_TYPED));
+  ASSERT_NE(home, active_contents());
+  EXPECT_EQ(false, validate());
+  auto* second_ui =
+      active_contents()->GetWebUI()->GetController()->GetAs<DaoHomeUI>();
+  ASSERT_TRUE(second_ui);
+  EXPECT_FALSE(second_ui->ResolvePickedSelection(
+      base::Value(pick.ExtractDict().Clone())));
+  EXPECT_EQ(true, content::EvalJs(agent, content::JsReplace(R"js(
+    import('./agent_bridge.js').then(async ({callNative}) =>
+        (await callNative('endAgentTurn', {turnId: $1})).success)
+  )js", *turn_id)));
 }
 
 IN_PROC_BROWSER_TEST_F(DaoHomeBrowserTest,

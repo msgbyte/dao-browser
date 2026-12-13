@@ -6,6 +6,7 @@
 #define DAO_BROWSER_UI_WEBUI_DAO_HOME_UI_H_
 
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -69,6 +70,10 @@ class DaoHomeUIHandler : public content::WebUIMessageHandler,
   explicit DaoHomeUIHandler(DaoHomeProjectService* service);
   ~DaoHomeUIHandler() override;
 
+  const HomeSelection& selection() const { return selection_; }
+  std::optional<HomeSelection> ResolvePickedSelection(
+      const base::Value& pick) const;
+
   void RegisterMessages() override;
   void OnJavascriptDisallowed() override;
   void OnDidAddMessageToConsole(
@@ -126,6 +131,7 @@ class DaoHomeUIHandler : public content::WebUIMessageHandler,
   void HandleOpenAgent(const base::ListValue& args);
   void HandleRollback(const base::ListValue& args);
   void HandleReset(const base::ListValue& args);
+  void HandleRevokeConnector(const base::ListValue& args);
   void HandleExport(const base::ListValue& args);
   void HandleImport(const base::ListValue& args);
   void HandleStartConnector(bool draft, const base::ListValue& args);
@@ -137,6 +143,8 @@ class DaoHomeUIHandler : public content::WebUIMessageHandler,
   void HandleNotifyAgentPreviewLoaded(const base::ListValue& args);
   void HandleRecordRuntimeError(const base::ListValue& args);
   void HandleCancelSession(const base::ListValue& args);
+  void CapturePreviewForReview();
+  void HandleResolveScreenshot(const base::ListValue& args);
   void HandleSetSelection(const base::ListValue& args);
   void HandleOpenNavigation(const base::ListValue& args);
   void QueryHistoryAndOpenAgent();
@@ -153,6 +161,7 @@ class DaoHomeUIHandler : public content::WebUIMessageHandler,
                             base::Value result);
   bool HasActiveHomeOwner() const;
   bool CanAccessDraft(const std::string& draft_id) const;
+  bool CanAccessPermission(const HomePermissionBatchRequest& request) const;
   bool CanUseCollection(const HomeCollectionKey& key) const;
   void PreviewDraft(std::string draft_id,
                     std::string entry,
@@ -181,9 +190,10 @@ class DaoHomeUIHandler : public content::WebUIMessageHandler,
   void FinishAgentPreviewWithSemantics(
       std::string request_id,
       content::FrameTreeNodeId frame_tree_node_id,
+      int activity,
       base::Value result);
   bool ValidateAgentPreviewSemantics(const base::Value& result) const;
-  void CompleteAgentPreview();
+  void CompleteAgentPreview(base::DictValue inspection = {});
   void InvalidateDocumentMutationLease();
   void CancelAllSessions();
   enum class CollectionMode { kDefault, kCacheOnly, kFresh };
@@ -249,6 +259,10 @@ class DaoHomeUIHandler : public content::WebUIMessageHandler,
   PreviewCallback agent_preview_callback_;
   base::OneShotTimer agent_preview_timeout_;
   base::OneShotTimer agent_preview_settle_timer_;
+  int agent_preview_activity_ = 0;
+  std::string screenshot_for_review_;
+  int agent_preview_source_successes_ = 0;
+  int agent_preview_source_failures_ = 0;
   bool agent_preview_runtime_failed_ = false;
   bool agent_preview_retained_ = false;
   bool external_preview_valid_ = false;
@@ -257,6 +271,9 @@ class DaoHomeUIHandler : public content::WebUIMessageHandler,
   std::string agent_connector_draft_id_;
   std::string agent_connector_id_;
   scoped_refptr<DaoHomeMutationLease> document_mutation_lease_;
+  HomeSelection selection_;
+  std::string selection_document_id_;
+  std::string selection_revision_;
   std::string pending_edit_token_;
   std::string edit_resume_token_;
   base::WeakPtrFactory<DaoHomeUIHandler> weak_factory_{this};
@@ -271,6 +288,10 @@ class DaoHomeUI : public content::WebUIController {
   ~DaoHomeUI() override;
 
   WEB_UI_CONTROLLER_TYPE_DECL();
+
+  HomeSelection GetSelection() const;
+  std::optional<HomeSelection> ResolvePickedSelection(
+      const base::Value& pick) const;
 
   void CollectConnectorForAgent(std::string draft_id,
                                 std::string connector_id,

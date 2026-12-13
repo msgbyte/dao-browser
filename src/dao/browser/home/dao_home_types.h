@@ -70,6 +70,7 @@ class DaoHomeMutationLease
 
   void Invalidate();
   bool IsValid() const;
+  bool IsBoundTo(const DaoHomeMutationLease* owner) const;
 
  private:
   friend class base::RefCountedThreadSafe<DaoHomeMutationLease>;
@@ -176,6 +177,12 @@ struct HomeExperience {
   std::vector<std::string> source_slots;
 };
 
+// A document's picked component is pinned when the Agent turn starts.
+struct HomeSelection {
+  std::string revision;
+  std::string node_id;
+};
+
 struct HomePreviewRequirements {
   HomePreviewRequirements();
   ~HomePreviewRequirements();
@@ -187,6 +194,8 @@ struct HomePreviewRequirements {
   std::optional<HomeExperience> experience;
   std::map<std::string, GURL> launch_urls;
   base::flat_set<std::string> tested_connector_ids;
+  bool inspect = false;
+  bool capture_for_review = false;
 };
 
 enum class HomeBootstrapState {
@@ -386,6 +395,9 @@ struct HomePermissionBatchRequest {
   std::string transaction_id;
   std::string draft_id;
   std::string base_revision;
+  // Browser-only ownership for built-in Agent prompts. External editors use
+  // their own session binding.
+  scoped_refptr<DaoHomeMutationLease> agent_authorization;
   std::vector<HomePermissionBatchItem> items;
 };
 

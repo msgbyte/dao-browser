@@ -12,6 +12,7 @@
 #include <utility>
 #include <vector>
 
+#include "base/base64.h"
 #include "base/check.h"
 #include "base/functional/bind.h"
 #include "base/json/json_writer.h"
@@ -20,6 +21,7 @@
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_util.h"
 #include "base/strings/utf_string_conversions.h"
+#include "base/task/bind_post_task.h"
 #include "base/uuid.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/history/history_service_factory.h"
@@ -36,8 +38,10 @@
 #include "chrome/grit/dao_home_resources_map.h"
 #include "components/history/core/browser/history_service.h"
 #include "components/history/core/browser/history_types.h"
+#include "components/viz/common/frame_sinks/copy_output_result.h"
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/render_frame_host.h"
+#include "content/public/browser/render_widget_host_view.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_ui.h"
 #include "content/public/browser/web_ui_data_source.h"
@@ -54,6 +58,8 @@
 #include "services/network/public/mojom/content_security_policy.mojom.h"
 #include "third_party/blink/public/mojom/devtools/console_message.mojom-shared.h"
 #include "ui/base/l10n/l10n_util.h"
+#include "ui/gfx/codec/png_codec.h"
+#include "ui/gfx/geometry/size_conversions.h"
 
 namespace dao {
 namespace {
@@ -146,6 +152,97 @@ constexpr size_t kMaxRetainedConnectorExecutors = 16;
 constexpr size_t kMaxBootstrapPermissionSelections = 3;
 constexpr std::string_view kBootstrapPermissionRequestSuffix =
     "-permission-batch";
+
+// Run in an isolated world against the browser-selected draft frame. A page
+// never supplies its own verdict. Keep text, URLs, selectors and IDs local.
+constexpr char16_t kAgentPreviewInspectionScript[] = uR"js(
+(() => {
+  const root = document.documentElement;
+  const width = root.clientWidth || innerWidth;
+  const height = innerHeight;
+  const report = {
+    viewport: {width, height},
+    document: {width: root.scrollWidth, height: root.scrollHeight},
+    horizontal_overflow_px: Math.max(0, root.scrollWidth - width),
+    controls: 0, clipped_controls: 0, occluded_controls: 0,
+    cards: 0, visible_cards: 0, source_slots: 0,
+    missing_node_ids: 0, duplicate_node_ids: 0, sample_truncated: false,
+  };
+  const seen = new Set();
+  const walker = document.createTreeWalker(document, NodeFilter.SHOW_ELEMENT);
+  let scanned = 0;
+  let measured = 0;
+  for (let node; (node = walker.nextNode());) {
+    if (++scanned > 4096) {
+      report.sample_truncated = true;
+      break;
+    }
+    const id = node.getAttribute('data-dao-node-id');
+    const valid = id && /^[a-zA-Z0-9._-]{1,128}$/.test(id);
+    if (valid) {
+      if (seen.has(id)) ++report.duplicate_node_ids;
+      seen.add(id);
+    }
+    if (node.hasAttribute('data-dao-source-slot')) ++report.source_slots;
+    const control = node.matches(
+        'a[href],button,input:not([type=hidden]),select,textarea,' +
+        '[role=button],[data-dao-action],[data-dao-feed-link]');
+    const card = node.matches('article,[data-dao-card]') ||
+        (node.hasAttribute('data-dao-feed-link') &&
+         !node.closest('article,[data-dao-card]'));
+    if (!control && !card) continue;
+    if (!valid) ++report.missing_node_ids;
+    if (card) ++report.cards;
+    if (control) ++report.controls;
+    if (++measured > 512) {
+      report.sample_truncated = true;
+      continue;
+    }
+    const r = node.getBoundingClientRect();
+    if (!r.width || !r.height || r.top >= height || r.bottom <= 0 ||
+        !node.checkVisibility({opacityProperty: true, visibilityProperty: true})) {
+      continue;
+    }
+    if (card && r.right > 0 && r.left < width) ++report.visible_cards;
+    if (!control) continue;
+    if (r.left < -1 || r.right > width + 1 ||
+        (node.scrollWidth > node.clientWidth + 1 &&
+         ['hidden', 'clip'].includes(getComputedStyle(node).overflowX))) {
+      ++report.clipped_controls;
+    }
+    const x = r.left + r.width / 2;
+    const y = r.top + r.height / 2;
+    if (x >= 0 && x < width && y >= 0 && y < height &&
+        !node.contains(document.elementFromPoint(x, y))) {
+      ++report.occluded_controls;
+    }
+  }
+  return report;
+})()
+)js";
+
+std::optional<base::DictValue> ReadPreviewInspection(const base::Value& value) {
+  const auto* metrics = value.GetIfDict();
+  if (!metrics || !metrics->FindBool("sample_truncated").has_value()) {
+    return std::nullopt;
+  }
+  // Only fixed, bounded numeric fields may cross the Agent boundary.
+  base::DictValue report;
+  for (const char* path : {"viewport.width", "viewport.height", "document.width",
+                           "document.height", "horizontal_overflow_px",
+                           "controls", "clipped_controls", "occluded_controls",
+                           "cards", "visible_cards", "source_slots",
+                           "missing_node_ids", "duplicate_node_ids"}) {
+    const auto number = metrics->FindIntByDottedPath(path);
+    if (!number || *number < 0) {
+      return std::nullopt;
+    }
+    report.SetByDottedPath(path, std::min(*number, 10000000));
+  }
+  report.Set("sample_truncated", *metrics->FindBool("sample_truncated"));
+  return report;
+}
+
 constexpr char16_t kHistoryBootstrapPreviewInspectionScript[] =
     uR"js(
 ({
@@ -209,6 +306,15 @@ void DiscardDraftWithoutReply(base::WeakPtr<DaoHomeProjectService> service,
   if (service) {
     service->DiscardDraft(draft_id, base::BindOnce(&IgnoreDiscardResult));
   }
+}
+
+bool IsValidHomeNodeId(const std::string& id) {
+  return id.size() <= 128 &&
+         std::ranges::all_of(id, [](unsigned char character) {
+           return base::IsAsciiAlpha(character) ||
+                  base::IsAsciiDigit(character) || character == '-' ||
+                  character == '_' || character == '.';
+         });
 }
 
 base::DictValue SnapshotToValue(const HomeSnapshot& snapshot) {
@@ -417,6 +523,7 @@ DaoHomeUIHandler::DaoHomeUIHandler(DaoHomeProjectService* service)
     : service_(service) {}
 
 DaoHomeUIHandler::~DaoHomeUIHandler() {
+  permission_subscription_ = {};
   InvalidateDocumentMutationLease();
   CancelAllSessions();
 }
@@ -487,6 +594,10 @@ void DaoHomeUIHandler::RegisterMessages() {
       "resetHome", base::BindRepeating(&DaoHomeUIHandler::HandleReset,
                                        base::Unretained(this)));
   web_ui()->RegisterMessageCallback(
+      "revokeHomeConnector",
+      base::BindRepeating(&DaoHomeUIHandler::HandleRevokeConnector,
+                          base::Unretained(this)));
+  web_ui()->RegisterMessageCallback(
       "exportHome", base::BindRepeating(&DaoHomeUIHandler::HandleExport,
                                         base::Unretained(this)));
   web_ui()->RegisterMessageCallback(
@@ -531,6 +642,10 @@ void DaoHomeUIHandler::RegisterMessages() {
   web_ui()->RegisterMessageCallback(
       "cancelHomeSession",
       base::BindRepeating(&DaoHomeUIHandler::HandleCancelSession,
+                          base::Unretained(this)));
+  web_ui()->RegisterMessageCallback(
+      "resolveHomeScreenshot",
+      base::BindRepeating(&DaoHomeUIHandler::HandleResolveScreenshot,
                           base::Unretained(this)));
   web_ui()->RegisterMessageCallback(
       "setHomeSelection",
@@ -665,6 +780,12 @@ void DaoHomeUIHandler::PreviewDraft(std::string draft_id,
         "temporarily_unavailable", "Another Home preview is already running."));
     return;
   }
+  const auto& pending = service_->GetPendingPermission();
+  if (pending && pending->agent_authorization && pending->draft_id == draft_id) {
+    std::move(callback).Run(ConnectorError(
+        "temporarily_unavailable", "Home source approval is pending."));
+    return;
+  }
   if (!base::Uuid::ParseLowercase(draft_id).is_valid() ||
       !IsValidHomeRelativePath(entry)) {
     std::move(callback).Run(
@@ -679,14 +800,22 @@ void DaoHomeUIHandler::PreviewDraft(std::string draft_id,
   agent_preview_draft_id_ = draft_id;
   agent_preview_entry_ = entry;
   agent_preview_requirements_ = std::move(requirements);
+  agent_preview_activity_ = 0;
+  agent_preview_source_successes_ = 0;
+  agent_preview_source_failures_ = 0;
+  if (agent_preview_requirements_.inspect &&
+      !agent_preview_requirements_.capture_for_review) {
+    service_->InvalidateDraftPreview(draft_id);
+  }
   agent_preview_frame_tree_node_id_ = {};
   agent_preview_runtime_failed_ = false;
   agent_preview_retained_ = retained;
   external_preview_valid_ = false;
   agent_preview_callback_ = std::move(callback);
   service_->BeginDraftPreview(draft_id);
+  // An inspected draft can wait for a source's full 20-second read budget.
   agent_preview_timeout_.Start(
-      FROM_HERE, base::Seconds(15),
+      FROM_HERE, base::Seconds(agent_preview_requirements_.inspect ? 25 : 15),
       base::BindOnce(&DaoHomeUIHandler::CancelAgentPreview,
                      weak_factory_.GetWeakPtr(), "timed_out",
                      "The Home preview timed out."));
@@ -696,6 +825,12 @@ void DaoHomeUIHandler::PreviewDraft(std::string draft_id,
                                 .Set("entry", std::move(entry));
   if (retained) {
     request.Set("retained", true);
+  }
+  if (agent_preview_requirements_.inspect) {
+    request.Set("inspect", true);
+  }
+  if (agent_preview_requirements_.capture_for_review) {
+    request.Set("captureForReview", true);
   }
   FireWebUIListener("dao-home-agent-preview-request",
                     base::Value(std::move(request)));
@@ -845,7 +980,7 @@ void DaoHomeUIHandler::HandleGetPermission(const base::ListValue& args) {
   }
   std::optional<HomePermissionBatchRequest> request =
       service_->GetPendingPermission();
-  if (request && !CanAccessDraft(request->draft_id)) {
+  if (request && !CanAccessPermission(*request)) {
     request.reset();
   }
   FireWebUIListener(
@@ -861,7 +996,7 @@ void DaoHomeUIHandler::HandleApprovePermission(const base::ListValue& args) {
   const std::string callback_event = args[0].GetString();
   const auto request = service_->GetPendingPermission();
   if (!HasActiveHomeOwner() || !request || request->id != args[1].GetString() ||
-      !CanAccessDraft(request->draft_id)) {
+      !CanAccessPermission(*request)) {
     FireWebUIListener(callback_event,
                       ConnectorError("cancelled", "Dao Home is not active."));
     return;
@@ -902,7 +1037,7 @@ void DaoHomeUIHandler::HandleCancelPermission(const base::ListValue& args) {
   }
   const auto request = service_->GetPendingPermission();
   const bool cancelled = request && request->id == args[1].GetString() &&
-                         CanAccessDraft(request->draft_id) &&
+                         CanAccessPermission(*request) &&
                          service_->CancelPermission(args[1].GetString());
   FireWebUIListener(args[0].GetString(), base::Value(cancelled));
 }
@@ -1115,7 +1250,8 @@ void DaoHomeUIHandler::HandleRollback(const base::ListValue& args) {
     return;
   }
   service_->Rollback(
-      args[1].GetString(), args[2].GetString(), "Restore Home version",
+      args[1].GetString(), args[2].GetString(),
+      l10n_util::GetStringUTF8(IDS_DAO_HOME_ROLLBACK_SUMMARY),
       base::BindOnce(
           [](base::WeakPtr<DaoHomeUIHandler> self, std::string callback_event,
              base::expected<HomeVersion, HomeError> result) {
@@ -1169,30 +1305,76 @@ void DaoHomeUIHandler::HandleReset(const base::ListValue& args) {
       std::move(authorization));
 }
 
-void DaoHomeUIHandler::HandleExport(const base::ListValue& args) {
+void DaoHomeUIHandler::HandleRevokeConnector(const base::ListValue& args) {
   AllowJavascript();
-  if (args.empty() || !args[0].is_string()) {
+  if (args.size() != 3 || !args[0].is_string() || !args[1].is_string() ||
+      !args[2].is_string()) {
     return;
   }
   const std::string callback_event = args[0].GetString();
-  service_->ExportProject(base::BindOnce(
-      [](base::WeakPtr<DaoHomeUIHandler> self, std::string callback_event,
-         base::expected<std::string, HomeError> result) {
-        if (self) {
-          self->FireWebUIListener(callback_event,
-                                  base::Value(result.value_or("")));
-        }
-      },
-      weak_factory_.GetWeakPtr(), callback_event));
+  if (!HasActiveHomeOwner()) {
+    FireWebUIListener(callback_event,
+                      ConnectorError("cancelled", "Dao Home is not active."));
+    return;
+  }
+  service_->RevokeConnector(
+      args[2].GetString(),
+      base::BindOnce(
+          [](base::WeakPtr<DaoHomeUIHandler> self, std::string callback_event,
+             base::expected<void, HomeError> result) {
+            if (!self) {
+              return;
+            }
+            if (result.has_value()) {
+              self->ReplyAfterMutation(callback_event);
+            } else {
+              self->FireWebUIListener(
+                  callback_event,
+                  ConnectorError("disconnect_failed",
+                                 "Unable to disconnect the Home source."));
+            }
+          },
+          weak_factory_.GetWeakPtr(), callback_event),
+      args[1].GetString());
+}
+
+void DaoHomeUIHandler::HandleExport(const base::ListValue& args) {
+  AllowJavascript();
+  if (args.size() != 2 || !args[0].is_string() || !args[1].is_bool()) {
+    return;
+  }
+  service_->ExportProject(
+      base::BindOnce(
+          [](base::WeakPtr<DaoHomeUIHandler> self, std::string callback_event,
+             base::expected<std::string, HomeError> result) {
+            if (!self) {
+              return;
+            }
+            if (!result.has_value()) {
+              self->FireWebUIListener(
+                  callback_event,
+                  ConnectorError(result.error() == HomeError::kQuotaExceeded
+                                     ? "quota_exceeded"
+                                     : "export_failed",
+                                 "Unable to export the Home project."));
+              return;
+            }
+            self->FireWebUIListener(callback_event,
+                                    base::Value(std::move(result.value())));
+          },
+          weak_factory_.GetWeakPtr(), args[0].GetString()),
+      args[1].GetBool());
 }
 
 void DaoHomeUIHandler::HandleImport(const base::ListValue& args) {
   AllowJavascript();
-  if (args.size() < 2 || !args[0].is_string() || !args[1].is_string()) {
+  if (args.size() != 3 || !args[0].is_string() || !args[1].is_string() ||
+      !args[2].is_string()) {
     return;
   }
   const std::string callback_event = args[0].GetString();
-  const std::string package_json = args[1].GetString();
+  const std::string& base_revision = args[1].GetString();
+  const std::string& package_json = args[2].GetString();
   scoped_refptr<DaoHomeMutationLease> authorization = CreateMutationLease();
   if (!authorization) {
     FireWebUIListener(callback_event,
@@ -1202,7 +1384,7 @@ void DaoHomeUIHandler::HandleImport(const base::ListValue& args) {
   base::WeakPtr<DaoHomeProjectService> service = service_->GetWeakPtr();
   service_->GetSnapshot(base::BindOnce(
       [](base::WeakPtr<DaoHomeUIHandler> self, std::string callback_event,
-         std::string package_json,
+         std::string base_revision, std::string package_json,
          scoped_refptr<DaoHomeMutationLease> authorization,
          base::WeakPtr<DaoHomeProjectService> service, HomeSnapshot snapshot) {
         if (!self) {
@@ -1214,8 +1396,15 @@ void DaoHomeUIHandler::HandleImport(const base::ListValue& args) {
               ConnectorError("cancelled", "Dao Home is not active."));
           return;
         }
+        if (snapshot.revision != base_revision) {
+          self->FireWebUIListener(
+              callback_event,
+              ConnectorError("stale_revision", "The Home project changed."));
+          return;
+        }
         self->service_->ImportProject(
-            snapshot.revision, package_json, "Import Home project",
+            base_revision, package_json,
+            l10n_util::GetStringUTF8(IDS_DAO_HOME_IMPORT_SUMMARY),
             base::BindOnce(
                 [](base::WeakPtr<DaoHomeUIHandler> self,
                    std::string callback_event,
@@ -1242,8 +1431,10 @@ void DaoHomeUIHandler::HandleImport(const base::ListValue& args) {
                         ConnectorError("cancelled", "Dao Home is not active."));
                     return;
                   }
+                  const std::string draft_id = imported_draft.id;
+                  const std::string entry = imported_draft.manifest.entry;
                   self->PreviewDraftForAgent(
-                      imported_draft.id, imported_draft.manifest.entry,
+                      draft_id, entry,
                       HomePreviewRequirements(),
                       base::BindOnce(
                           [](base::WeakPtr<DaoHomeUIHandler> self,
@@ -1312,8 +1503,8 @@ void DaoHomeUIHandler::HandleImport(const base::ListValue& args) {
                 },
                 self, callback_event, authorization, service));
       },
-      weak_factory_.GetWeakPtr(), callback_event, package_json, authorization,
-      service));
+      weak_factory_.GetWeakPtr(), callback_event, base_revision, package_json,
+      authorization, service));
 }
 
 bool DaoHomeUIHandler::HasActiveHomeOwner() const {
@@ -1331,6 +1522,15 @@ bool DaoHomeUIHandler::HasActiveHomeOwner() const {
 bool DaoHomeUIHandler::CanAccessDraft(const std::string& draft_id) const {
   return DaoHomeExternalService::Get()->CanAccessDraft(web_contents(),
                                                        draft_id);
+}
+
+bool DaoHomeUIHandler::CanAccessPermission(
+    const HomePermissionBatchRequest& request) const {
+  return CanAccessDraft(request.draft_id) &&
+         (!request.agent_authorization ||
+          (HasActiveHomeOwner() && request.agent_authorization->IsValid() &&
+           request.agent_authorization->IsBoundTo(
+               document_mutation_lease_.get())));
 }
 
 bool DaoHomeUIHandler::CanUseCollection(const HomeCollectionKey& key) const {
@@ -1809,9 +2009,22 @@ void DaoHomeUIHandler::HandleNotifyAgentPreviewLoaded(
     CancelAgentPreview("cancelled", "Dao Home is not active.");
     return;
   }
+  if (!screenshot_for_review_.empty()) {
+    return;
+  }
+  // A newly started card read can supersede an in-flight layout inspection.
+  ++agent_preview_activity_;
   if (args.size() > 1 && args[1].GetIfBool() == false) {
     agent_preview_settle_timer_.Stop();
     return;
+  }
+  if (agent_preview_requirements_.inspect && args.size() > 2 &&
+      args[2].is_dict()) {
+    const auto& reads = args[2].GetDict();
+    agent_preview_source_successes_ =
+        std::clamp(reads.FindInt("succeeded").value_or(0), 0, 4096);
+    agent_preview_source_failures_ =
+        std::clamp(reads.FindInt("failed").value_or(0), 0, 4096);
   }
   agent_preview_settle_timer_.Start(
       FROM_HERE, base::Milliseconds(100),
@@ -1887,13 +2100,14 @@ void DaoHomeUIHandler::DidFinishNavigation(
 
 void DaoHomeUIHandler::FrameDeleted(
     content::FrameTreeNodeId frame_tree_node_id) {
-  if (agent_preview_retained_ &&
+  if ((agent_preview_retained_ || agent_preview_requirements_.inspect) &&
       frame_tree_node_id == agent_preview_frame_tree_node_id_) {
     CancelAgentPreview("cancelled", "The Home preview frame was removed.");
   }
 }
 
 void DaoHomeUIHandler::PrimaryPageChanged(content::Page&) {
+  selection_document_id_.clear();
   InvalidateDocumentMutationLease();
   CancelAllSessions();
 }
@@ -1924,7 +2138,8 @@ void DaoHomeUIHandler::HandleRecordRuntimeError(const base::ListValue& args) {
   if (kind != "error" && kind != "unhandled_rejection") {
     return;
   }
-  if (agent_preview_retained_ && revision == agent_preview_draft_id_) {
+  if ((agent_preview_retained_ || agent_preview_requirements_.inspect) &&
+      revision == agent_preview_draft_id_) {
     CancelAgentPreview("runtime_error",
                        "The generated Home application failed during preview.");
     HomeDiagnostic diagnostic;
@@ -1955,7 +2170,6 @@ void DaoHomeUIHandler::HandleRecordRuntimeError(const base::ListValue& args) {
 void DaoHomeUIHandler::HandleCancelSession(const base::ListValue& args) {
   InvalidateDocumentMutationLease();
   CancelAllSessions();
-  service_->ClearSelectedNode();
 }
 
 void DaoHomeUIHandler::CancelAgentSession() {
@@ -1965,6 +2179,7 @@ void DaoHomeUIHandler::CancelAgentSession() {
 }
 
 void DaoHomeUIHandler::CancelAllSessions() {
+  selection_ = {};
   ++collection_generation_;
   for (auto& item : active_collections_) {
     item.executor->Cancel();
@@ -1977,18 +2192,40 @@ void DaoHomeUIHandler::CancelAllSessions() {
 }
 
 void DaoHomeUIHandler::HandleSetSelection(const base::ListValue& args) {
-  if (args.empty() || !args[0].is_string() || !HasActiveHomeOwner()) {
+  selection_ = {};
+  if (args.size() != 2 || !args[0].is_string() || !args[1].is_string() ||
+      !HasActiveHomeOwner()) {
     return;
   }
-  const std::string& node_id = args[0].GetString();
-  if (node_id.empty() || node_id.size() > 128 ||
-      !std::ranges::all_of(node_id, [](unsigned char character) {
-        return base::IsAsciiAlpha(character) || base::IsAsciiDigit(character) ||
-               character == '-' || character == '_' || character == '.';
-      })) {
+  const std::string& node_id = args[1].GetString();
+  if (node_id.empty() || !IsValidHomeNodeId(node_id)) {
     return;
   }
-  service_->SetSelectedNode(node_id);
+  selection_ = {args[0].GetString(), node_id};
+}
+
+HomeSelection DaoHomeUI::GetSelection() const {
+  return handler_ ? handler_->selection() : HomeSelection{};
+}
+
+std::optional<HomeSelection> DaoHomeUIHandler::ResolvePickedSelection(
+    const base::Value& pick) const {
+  const auto* value = pick.GetIfDict();
+  const auto* document = value ? value->FindString("documentId") : nullptr;
+  const auto* revision = value ? value->FindString("revision") : nullptr;
+  const auto* node = value ? value->FindString("nodeId") : nullptr;
+  if (!document || document->empty() || *document != selection_document_id_ ||
+      !revision || revision->empty() || *revision != selection_revision_ ||
+      !node || !IsValidHomeNodeId(*node) || !HasActiveHomeOwner()) {
+    return std::nullopt;
+  }
+  // An unmapped pick must suppress the implicit last-click fallback as well.
+  return HomeSelection{*revision, *node};
+}
+
+std::optional<HomeSelection> DaoHomeUI::ResolvePickedSelection(
+    const base::Value& pick) const {
+  return handler_ ? handler_->ResolvePickedSelection(pick) : std::nullopt;
 }
 
 void DaoHomeUIHandler::HandleOpenNavigation(const base::ListValue& args) {
@@ -2072,7 +2309,13 @@ void DaoHomeUIHandler::ReplyConnectorWithDiagnostic(
 
 void DaoHomeUIHandler::ReplySnapshot(const std::string& callback_event,
                                      HomeSnapshot snapshot) {
-  FireWebUIListener(callback_event, base::Value(SnapshotToValue(snapshot)));
+  if (selection_document_id_.empty() || selection_revision_ != snapshot.revision) {
+    selection_document_id_ = base::Uuid::GenerateRandomV4().AsLowercaseString();
+    selection_revision_ = snapshot.revision;
+  }
+  auto response = SnapshotToValue(snapshot);
+  response.Set("selectionDocumentId", selection_document_id_);
+  FireWebUIListener(callback_event, base::Value(std::move(response)));
 }
 
 void DaoHomeUIHandler::ReplyVersions(const std::string& callback_event,
@@ -2107,6 +2350,7 @@ void DaoHomeUIHandler::DiscardDraftAndReply(std::string draft_id,
 }
 
 void DaoHomeUIHandler::OnProjectChanged() {
+  selection_document_id_.clear();
   pending_edit_token_.clear();
   edit_resume_token_.clear();
   external_session_ready_ = false;
@@ -2193,6 +2437,7 @@ void DaoHomeUIHandler::CancelAgentPreview(std::string code,
   agent_preview_timeout_.Stop();
   agent_preview_settle_timer_.Stop();
   const std::string request_id = agent_preview_request_id_;
+  screenshot_for_review_.clear();
   service_->EndDraftPreview(agent_preview_draft_id_);
   if (agent_preview_retained_) {
     if (document_mutation_lease_) {
@@ -2200,6 +2445,8 @@ void DaoHomeUIHandler::CancelAgentPreview(std::string code,
       document_mutation_lease_.reset();
     }
     service_->InvalidateDraftPreview(agent_preview_draft_id_);
+  }
+  if (agent_preview_retained_ || agent_preview_requirements_.inspect) {
     CancelDraftCollections(agent_preview_draft_id_);
   }
   agent_preview_request_id_.clear();
@@ -2220,6 +2467,72 @@ void DaoHomeUIHandler::CancelAgentPreview(std::string code,
   std::move(callback).Run(ConnectorError(std::move(code), std::move(message)));
 }
 
+void DaoHomeUIHandler::CapturePreviewForReview() {
+  auto* view = web_contents()->GetRenderWidgetHostView();
+  if (!view || !view->IsSurfaceAvailableForCopy() ||
+      view->GetViewBounds().size().IsEmpty()) {
+    CancelAgentPreview("capture_failed", "Home preview is not visible.");
+    return;
+  }
+  const auto size = view->GetViewBounds().size();
+  const float scale =
+      std::min(1.f, 1440.f / std::max(size.width(), size.height()));
+  view->CopyFromSurface(
+      gfx::Rect(), gfx::ScaleToRoundedSize(size, scale), base::Seconds(2),
+      base::BindPostTaskToCurrentDefault(base::BindOnce(
+          [](base::WeakPtr<DaoHomeUIHandler> self, std::string request_id,
+             int activity, const content::CopyFromSurfaceResult& capture) {
+            if (!self || !self->agent_preview_callback_ ||
+                request_id != self->agent_preview_request_id_ ||
+                activity != self->agent_preview_activity_ ||
+                !self->screenshot_for_review_.empty()) {
+              return;
+            }
+            if (!self->HasActiveHomeOwner() || !capture.has_value() ||
+                capture->bitmap.drawsNothing() ||
+                self->agent_preview_runtime_failed_ ||
+                !self->service_->IsDraftPreviewed(self->agent_preview_draft_id_)) {
+              self->CancelAgentPreview("capture_failed",
+                                       "The Home preview is unavailable.");
+              return;
+            }
+            auto png = gfx::PNGCodec::EncodeBGRASkBitmap(capture->bitmap, false);
+            if (!png || png->size() > 4 * 1024 * 1024) {
+              self->CancelAgentPreview("capture_failed",
+                                       "Cannot encode the Home screenshot.");
+              return;
+            }
+            // Keep the exact bytes on the browser side until the user
+            // approves this image. Never capture again after approval.
+            self->screenshot_for_review_ = base::Base64Encode(*png);
+            self->agent_preview_timeout_.Start(
+                FROM_HERE, base::Seconds(90),
+                base::BindOnce(&DaoHomeUIHandler::CancelAgentPreview, self,
+                               "timed_out", "Screenshot approval expired."));
+            self->FireWebUIListener("dao-home-screenshot-ready",
+                                    base::Value(request_id),
+                                    base::Value(self->screenshot_for_review_));
+          },
+          weak_factory_.GetWeakPtr(), agent_preview_request_id_,
+          agent_preview_activity_)));
+}
+
+void DaoHomeUIHandler::HandleResolveScreenshot(const base::ListValue& args) {
+  if (!agent_preview_callback_ || !agent_preview_requirements_.capture_for_review ||
+      screenshot_for_review_.empty() || args.size() != 2 ||
+      !args[0].is_string() || args[0].GetString() != agent_preview_request_id_) {
+    return;
+  }
+  if (!args[1].GetIfBool().value_or(false) || !HasActiveHomeOwner() ||
+      !web_contents()->GetPrimaryMainFrame()->HasTransientUserActivation() ||
+      agent_preview_runtime_failed_ ||
+      !service_->IsDraftPreviewed(agent_preview_draft_id_)) {
+    CancelAgentPreview("cancelled", "The Home screenshot was not shared.");
+    return;
+  }
+  CompleteAgentPreview();
+}
+
 void DaoHomeUIHandler::FinishAgentPreviewAfterLoad() {
   if (!agent_preview_callback_) {
     return;
@@ -2233,20 +2546,6 @@ void DaoHomeUIHandler::FinishAgentPreviewAfterLoad() {
                        "The generated Home application failed during preview.");
     return;
   }
-  if (agent_preview_retained_) {
-    auto* contents = web_ui()->GetWebContents();
-    if (!IsExpectedAgentPreviewFrame(contents->UnsafeFindFrameByFrameTreeNodeId(
-                                         agent_preview_frame_tree_node_id_),
-                                     contents, agent_preview_draft_id_,
-                                     agent_preview_entry_)) {
-      CancelAgentPreview("runtime_error", "The Home preview frame changed.");
-      return;
-    }
-  }
-  if (!agent_preview_requirements_.experience) {
-    CompleteAgentPreview();
-    return;
-  }
   content::WebContents* contents = web_ui()->GetWebContents();
   content::RenderFrameHost* frame = contents->UnsafeFindFrameByFrameTreeNodeId(
       agent_preview_frame_tree_node_id_);
@@ -2256,26 +2555,39 @@ void DaoHomeUIHandler::FinishAgentPreviewAfterLoad() {
                        "The generated Home preview frame changed.");
     return;
   }
+  if (agent_preview_requirements_.capture_for_review) {
+    CapturePreviewForReview();
+    return;
+  }
+  if (agent_preview_retained_ || (!agent_preview_requirements_.experience &&
+                                  !agent_preview_requirements_.inspect)) {
+    CompleteAgentPreview();
+    return;
+  }
   const std::string request_id = agent_preview_request_id_;
   const content::FrameTreeNodeId frame_tree_node_id =
       agent_preview_frame_tree_node_id_;
   frame->ExecuteJavaScriptInIsolatedWorld(
-      kHistoryBootstrapPreviewInspectionScript,
+      agent_preview_requirements_.experience
+          ? kHistoryBootstrapPreviewInspectionScript
+          : kAgentPreviewInspectionScript,
       base::BindOnce(&DaoHomeUIHandler::FinishAgentPreviewWithSemantics,
                      weak_factory_.GetWeakPtr(), request_id,
-                     frame_tree_node_id),
+                     frame_tree_node_id, agent_preview_activity_),
       ISOLATED_WORLD_ID_CHROME_INTERNAL);
 }
 
 void DaoHomeUIHandler::FinishAgentPreviewWithSemantics(
     std::string request_id,
     content::FrameTreeNodeId frame_tree_node_id,
+    int activity,
     base::Value result) {
   if (!agent_preview_callback_ || request_id != agent_preview_request_id_ ||
+      activity != agent_preview_activity_ ||
       frame_tree_node_id != agent_preview_frame_tree_node_id_) {
     return;
   }
-  if (!HasActiveHomeOwner()) {
+  if (!HasActiveHomeOwner() || !CanAccessDraft(agent_preview_draft_id_)) {
     CancelAgentPreview("cancelled", "Dao Home is not active.");
     return;
   }
@@ -2287,6 +2599,20 @@ void DaoHomeUIHandler::FinishAgentPreviewWithSemantics(
                                    agent_preview_entry_)) {
     CancelAgentPreview("runtime_error",
                        "The generated Home preview frame changed.");
+    return;
+  }
+  if (agent_preview_requirements_.inspect &&
+      !agent_preview_requirements_.experience) {
+    auto report = ReadPreviewInspection(result);
+    if (!report) {
+      CancelAgentPreview("runtime_error", "Cannot inspect the Home layout.");
+      return;
+    }
+    report->Set("source_reads",
+                base::DictValue()
+                    .Set("succeeded", agent_preview_source_successes_)
+                    .Set("failed", agent_preview_source_failures_));
+    CompleteAgentPreview(std::move(*report));
     return;
   }
   if (!ValidateAgentPreviewSemantics(result)) {
@@ -2370,12 +2696,15 @@ bool DaoHomeUIHandler::ValidateAgentPreviewSemantics(
   return seen_source_slots == declared_source_slots;
 }
 
-void DaoHomeUIHandler::CompleteAgentPreview() {
+void DaoHomeUIHandler::CompleteAgentPreview(base::DictValue inspection) {
   agent_preview_timeout_.Stop();
   agent_preview_settle_timer_.Stop();
   const std::string request_id = agent_preview_request_id_;
   const std::string draft_id = agent_preview_draft_id_;
-  service_->MarkDraftPreviewed(draft_id);
+  // The Agent tool validates its owning turn again before issuing a receipt.
+  if (!agent_preview_requirements_.inspect) {
+    service_->MarkDraftPreviewed(draft_id);
+  }
   if (agent_preview_retained_) {
     external_preview_valid_ = true;
     PreviewCallback callback = std::move(agent_preview_callback_);
@@ -2383,6 +2712,9 @@ void DaoHomeUIHandler::CompleteAgentPreview() {
     return;
   }
   service_->EndDraftPreview(draft_id);
+  if (agent_preview_requirements_.inspect) {
+    CancelDraftCollections(draft_id);
+  }
   agent_preview_request_id_.clear();
   agent_preview_draft_id_.clear();
   agent_preview_entry_.clear();
@@ -2393,7 +2725,18 @@ void DaoHomeUIHandler::CompleteAgentPreview() {
   if (!request_id.empty() && IsJavascriptAllowed()) {
     FireWebUIListener("dao-home-agent-preview-ended", base::Value(request_id));
   }
-  std::move(callback).Run(base::Value(base::DictValue().Set("valid", true)));
+  base::DictValue result;
+  result.Set("valid", true);
+  if (!screenshot_for_review_.empty()) {
+    result.Set("draft_id", draft_id);
+    result.Set("media", base::DictValue()
+                            .Set("mimeType", "image/png")
+                            .Set("data", std::exchange(screenshot_for_review_, {})));
+  }
+  if (!inspection.empty()) {
+    result.Set("inspection", std::move(inspection));
+  }
+  std::move(callback).Run(base::Value(std::move(result)));
 }
 
 std::string DaoHomeUIHandler::ConsumeEditToken(const std::string& token) {
@@ -2455,9 +2798,13 @@ void DaoHomeUIHandler::InvalidateDocumentMutationLease() {
   edit_resume_token_.clear();
   external_session_ready_ = false;
   service_->ClearHistoryBootstrapForOwner(web_ui()->GetWebContents());
-  if (document_mutation_lease_) {
-    document_mutation_lease_->Invalidate();
-    document_mutation_lease_.reset();
+  if (auto owner = std::exchange(document_mutation_lease_, nullptr)) {
+    owner->Invalidate();
+    const auto& pending = service_->GetPendingPermission();
+    if (pending && pending->agent_authorization &&
+        pending->agent_authorization->IsBoundTo(owner.get())) {
+      service_->CancelPermission(pending->id);
+    }
   }
 }
 
@@ -2467,7 +2814,7 @@ void DaoHomeUIHandler::OnPermissionChanged(
     return;
   }
   FireWebUIListener("dao-home-permission-changed",
-                    request && CanAccessDraft(request->draft_id)
+                    request && CanAccessPermission(*request)
                         ? base::Value(PermissionToValue(*request))
                         : base::Value());
 }
@@ -2506,9 +2853,42 @@ DaoHomeUI::DaoHomeUI(content::WebUI* web_ui) : WebUIController(web_ui) {
   source->AddLocalizedString("daoHomeEmptyTitle", IDS_DAO_HOME_EMPTY_TITLE);
   source->AddLocalizedString("daoHomeEmptyDescription",
                              IDS_DAO_HOME_EMPTY_DESCRIPTION);
+  source->AddLocalizedString("daoHomeHistoryScope", IDS_DAO_HOME_HISTORY_SCOPE);
+  source->AddLocalizedString("daoHomeAuthorizedSites",
+                             IDS_DAO_HOME_AUTHORIZED_SITES);
+  source->AddLocalizedString("daoHomeAuthorizedSitesDescription",
+                             IDS_DAO_HOME_AUTHORIZED_SITES_DESCRIPTION);
+  source->AddLocalizedString("daoHomeNoAuthorizedSites",
+                             IDS_DAO_HOME_NO_AUTHORIZED_SITES);
+  source->AddLocalizedString("daoHomeDisconnect", IDS_DAO_HOME_DISCONNECT);
+  source->AddLocalizedString("daoHomeDisconnectFailed",
+                             IDS_DAO_HOME_DISCONNECT_FAILED);
+  source->AddLocalizedString("daoHomeRestoreBackup",
+                             IDS_DAO_HOME_RESTORE_BACKUP);
+  source->AddLocalizedString("daoHomeRestoreBackupTitle",
+                             IDS_DAO_HOME_RESTORE_BACKUP_TITLE);
+  source->AddLocalizedString("daoHomeRestoreBackupDescription",
+                             IDS_DAO_HOME_RESTORE_BACKUP_DESCRIPTION);
+  source->AddLocalizedString("daoHomeExportFailed", IDS_DAO_HOME_EXPORT_FAILED);
+  source->AddLocalizedString("daoHomeExportLimitTitle",
+                             IDS_DAO_HOME_EXPORT_LIMIT_TITLE);
+  source->AddLocalizedString("daoHomeExportLimitDescription",
+                             IDS_DAO_HOME_EXPORT_LIMIT_DESCRIPTION);
+  source->AddLocalizedString("daoHomeExportCurrent",
+                             IDS_DAO_HOME_EXPORT_CURRENT);
+  source->AddLocalizedString("daoHomeRollbackFailed",
+                             IDS_DAO_HOME_ROLLBACK_FAILED);
   source->AddLocalizedString("daoHomeCreate", IDS_DAO_HOME_CREATE);
   source->AddLocalizedString("daoHomeCreateFromHistory",
                              IDS_DAO_HOME_CREATE_FROM_HISTORY);
+  source->AddLocalizedString("daoHomeShareImageTitle",
+                             IDS_DAO_HOME_SHARE_IMAGE_TITLE);
+  source->AddLocalizedString("daoHomeShareImageDescription",
+                             IDS_DAO_HOME_SHARE_IMAGE_DESCRIPTION);
+  source->AddLocalizedString("daoHomeShareImageAlt",
+                             IDS_DAO_HOME_SHARE_IMAGE_ALT);
+  source->AddLocalizedString("daoHomeShareImage",
+                             IDS_DAO_HOME_SHARE_IMAGE);
   source->AddLocalizedString("daoHomeMenu", IDS_DAO_HOME_MENU);
   source->AddLocalizedString("daoHomeEditWithDao", IDS_DAO_HOME_EDIT_WITH_DAO);
   source->AddLocalizedString("daoHomeExport", IDS_DAO_HOME_EXPORT);

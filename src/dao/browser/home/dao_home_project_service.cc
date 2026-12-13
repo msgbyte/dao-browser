@@ -716,6 +716,15 @@ void DaoHomeProjectService::GetSnapshot(
                   .Run();
             }
             service->current_revision_ = snapshot.revision;
+            service->disconnected_connector_ids_.clear();
+            if (snapshot.manifest) {
+              for (const auto& connector : snapshot.manifest->connectors) {
+                if (!std::ranges::contains(snapshot.granted_connector_ids,
+                                           connector.id)) {
+                  service->disconnected_connector_ids_.insert(connector.id);
+                }
+              }
+            }
             std::move(callback).Run(std::move(snapshot));
           },
           weak_factory_.GetWeakPtr(), std::move(callback)));
@@ -1041,6 +1050,13 @@ void DaoHomeProjectService::PublishPreviewedDraft(
     ResultCallback<HomeVersion> callback,
     scoped_refptr<DaoHomeMutationLease> authorization,
     std::optional<HomeOperationRequest> operation) {
+  // A reconnect can require a new grant even with an unchanged manifest.
+  // Trusted imports always start disconnected.
+  if (kind != HomeRevisionKind::kImport) {
+    PublishApprovedDraft(draft, kind, std::move(callback),
+                         std::move(authorization), std::move(operation));
+    return;
+  }
   if (authorization && !authorization->IsValid()) {
     std::move(callback).Run(base::unexpected(HomeError::kCancelled));
     return;
@@ -1066,11 +1082,14 @@ base::expected<void, HomeError> DaoHomeProjectService::ApprovePermission(
     }
   }
   for (const auto& id : selected_ids) {
-    approved_draft_connectors_.insert(
-        DraftConnectorKey(pending_permission_->draft_id, id));
+    if (approved_draft_connectors_
+            .insert(DraftConnectorKey(pending_permission_->draft_id, id))
+            .second) {
+      InvalidateDraftPreview(pending_permission_->draft_id);
+    }
   }
   pending_permission_.reset();
-  NotifyPermissionChanged();
+  NotifyPermissionChanged(selected_ids);
   return base::ok();
 }
 
@@ -1084,12 +1103,24 @@ void DaoHomeProjectService::PublishApprovedDraft(
     std::move(callback).Run(base::unexpected(HomeError::kCancelled));
     return;
   }
-  if (!IsDraftPreviewed(draft.id)) {
+  if (!IsDraftPreviewed(draft.id) ||
+      (pending_permission_ && pending_permission_->draft_id == draft.id)) {
     std::move(callback).Run(base::unexpected(HomeError::kPermissionRequired));
     return;
   }
-  for (const std::string& connector_id :
-       draft.permission_expanded_connector_ids) {
+  auto grant_ids = draft.permission_expanded_connector_ids;
+  // Only explicit approval for this draft opts a disconnected source back in.
+  // An unrelated layout edit must leave unrequested sources disconnected.
+  if (draft.base_revision == current_revision_) {
+    for (const auto& connector : draft.manifest.connectors) {
+      if (disconnected_connector_ids_.contains(connector.id) &&
+          IsDraftConnectorApproved(draft.id, connector.id) &&
+          !std::ranges::contains(grant_ids, connector.id)) {
+        grant_ids.push_back(connector.id);
+      }
+    }
+  }
+  for (const std::string& connector_id : grant_ids) {
     const std::string key = DraftConnectorKey(draft.id, connector_id);
     if (!approved_draft_connectors_.contains(key) ||
         !tested_draft_connectors_.contains(key)) {
@@ -1105,7 +1136,7 @@ void DaoHomeProjectService::PublishApprovedDraft(
     }
   }
   store_.AsyncCall(&DaoHomeProjectStore::PublishWithGrants)
-      .WithArgs(draft.id, draft.permission_expanded_connector_ids, kind,
+      .WithArgs(draft.id, std::move(grant_ids), kind,
                 std::move(authorization), std::move(operation))
       .Then(base::BindOnce(
           [](base::WeakPtr<DaoHomeProjectService> self,
@@ -1239,20 +1270,27 @@ void DaoHomeProjectService::RevokeConnector(
 base::expected<HomePermissionBatchRequest, HomeError>
 DaoHomeProjectService::RequestPermission(
     const HomeDraft& draft,
-    const base::flat_set<std::string>& connector_ids) {
+    const base::flat_set<std::string>& connector_ids,
+    scoped_refptr<DaoHomeMutationLease> agent_authorization) {
   if (pending_permission_ || bootstrap_permission_preparing_ ||
-      bootstrap_decision_callback_) {
+      bootstrap_decision_callback_ ||
+      (agent_authorization && active_preview_drafts_.contains(draft.id))) {
     return base::unexpected(HomeError::kAlreadyExists);
   }
   HomePermissionBatchRequest request;
   request.id = base::Uuid::GenerateRandomV4().AsLowercaseString();
   request.draft_id = draft.id;
   request.base_revision = draft.base_revision;
+  request.agent_authorization = std::move(agent_authorization);
   for (const HomeConnector& connector : draft.manifest.connectors) {
     if (!connector_ids.contains(connector.id)) {
       continue;
     }
-    if (!std::ranges::contains(draft.permission_expanded_connector_ids,
+    const bool can_reconnect =
+        draft.base_revision == current_revision_ &&
+        disconnected_connector_ids_.contains(connector.id);
+    if (!can_reconnect &&
+        !std::ranges::contains(draft.permission_expanded_connector_ids,
                                connector.id)) {
       return base::unexpected(HomeError::kInvalidDraft);
     }
@@ -1260,7 +1298,9 @@ DaoHomeProjectService::RequestPermission(
     item.connector_id = connector.id;
     item.label = connector.id;
     item.connector = connector;
-    item.previous_limits = draft.previous_limits;
+    if (!can_reconnect) {
+      item.previous_limits = draft.previous_limits;
+    }
     item.requested_limits = draft.manifest.limits;
   }
   if (request.items.empty() || request.items.size() != connector_ids.size()) {
@@ -1274,6 +1314,23 @@ DaoHomeProjectService::RequestPermission(
 const std::optional<HomePermissionBatchRequest>&
 DaoHomeProjectService::GetPendingPermission() const {
   return pending_permission_;
+}
+
+void DaoHomeProjectService::WaitForPermissionDecision(
+    const std::string& request_id,
+    PermissionDecisionCallback callback) {
+  if (!pending_permission_ || pending_permission_->id != request_id) {
+    std::move(callback).Run({});
+    return;
+  }
+  permission_decision_ = std::move(callback);
+  permission_timeout_.Start(
+      FROM_HERE, base::Minutes(2),
+      base::BindOnce(
+          [](DaoHomeProjectService* service, std::string id) {
+            service->CancelPermission(id);
+          },
+          base::Unretained(this), request_id));
 }
 
 bool DaoHomeProjectService::CancelPermission(const std::string& request_id) {
@@ -1355,9 +1412,9 @@ void DaoHomeProjectService::NotifyProjectChanged(
            entry.key.connector_id == changed_connector;
   });
   FinishOrCancelBootstrap();
-  ClearSelectedNode();
   const bool had_pending_permission = pending_permission_.has_value();
   pending_permission_.reset();
+  disconnected_connector_ids_.clear();
   approved_draft_connectors_.clear();
   tested_draft_connectors_.clear();
   active_preview_drafts_.clear();
@@ -1368,8 +1425,17 @@ void DaoHomeProjectService::NotifyProjectChanged(
   project_changed_observers_.Notify();
 }
 
-void DaoHomeProjectService::NotifyPermissionChanged() {
+void DaoHomeProjectService::NotifyPermissionChanged(
+    const base::flat_set<std::string>& selected_ids) {
+  PermissionDecisionCallback decision;
+  if (!pending_permission_) {
+    permission_timeout_.Stop();
+    decision = std::move(permission_decision_);
+  }
   permission_observers_.Notify(pending_permission_);
+  if (decision) {
+    std::move(decision).Run(selected_ids);
+  }
 }
 
 void DaoHomeProjectService::NotifyBootstrapPermissionChanged() {
@@ -2055,6 +2121,13 @@ bool DaoHomeProjectService::HasActiveHistoryBootstrapForTurn(
          active_bootstrap_turn_id_ == agent_turn_id;
 }
 
+bool DaoHomeProjectService::OwnsBootstrapDraft(
+    const std::string& agent_turn_id,
+    const std::string& draft_id) const {
+  return HasActiveHistoryBootstrapForTurn(agent_turn_id) &&
+         bootstrap_transaction_->OwnsDraft(draft_id);
+}
+
 void DaoHomeProjectService::CancelHistoryBootstrapForOwner(
     content::WebContents* owner) {
   if (bootstrap_transaction_ && active_bootstrap_owner_.get() == owner) {
@@ -2155,14 +2228,6 @@ void DaoHomeProjectService::FinishOrCancelBootstrap() {
   if (decision) {
     std::move(decision).Run(base::unexpected(HomeError::kCancelled));
   }
-}
-
-void DaoHomeProjectService::SetSelectedNode(std::string node_id) {
-  selected_node_ = std::move(node_id);
-}
-
-void DaoHomeProjectService::ClearSelectedNode() {
-  selected_node_.clear();
 }
 
 std::string DaoHomeProjectService::DraftConnectorKey(

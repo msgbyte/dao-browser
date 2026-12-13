@@ -157,6 +157,7 @@ class DaoAgentUIHandler : public content::WebUIMessageHandler,
 
   // Message handlers called from JS via chrome.send().
   void HandleValidateHomeEdit(const base::ListValue& args);
+  void HandleValidateHomeSelection(const base::ListValue& args);
   void HandleBeginAgentTurn(const base::ListValue& args);
   void HandleCancelBeginAgentTurn(const base::ListValue& args);
   void HandleCancelHomeHistoryClaim(const base::ListValue& args);

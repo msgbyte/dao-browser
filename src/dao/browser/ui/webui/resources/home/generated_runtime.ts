@@ -34,6 +34,14 @@ interface HomePickerCommand {
   y?: number;
 }
 
+function componentId(target: Element): string {
+  const id = target.closest('[data-dao-node-id]')?.getAttribute('data-dao-node-id');
+  if (!id || !/^[a-zA-Z0-9._-]{1,128}$/.test(id)) return '';
+  // Repeated card IDs would resolve to an ambiguous source target.
+  return document.querySelectorAll('[data-dao-node-id="' + id + '"]').length === 1 ?
+      id : '';
+}
+
 export function installHomeElementPickerHitTest(channel: GeneratedAppChannel):
     () => void {
   const handleMessage = (event: MessageEvent) => {
@@ -48,8 +56,11 @@ export function installHomeElementPickerHitTest(channel: GeneratedAppChannel):
     }
     const requestId = command.requestId;
     const element = document.elementFromPoint(command.x, command.y);
-    if (!(element instanceof HTMLElement) ||
+    if (!element ||
         element === document.documentElement || element === document.body) {
+      if (command.type === 'select') {
+        void channel.call('selection.set', {nodeId: ''}).catch(() => {});
+      }
       window.parent.postMessage({
         daoHomePicker: 1,
         type: command.type,
@@ -74,7 +85,7 @@ export function installHomeElementPickerHitTest(channel: GeneratedAppChannel):
         return false;
       }
     };
-    const pathPart = (element: HTMLElement): string => {
+    const pathPart = (element: Element): string => {
       const tag = element.tagName.toLowerCase();
       const id = element.id;
       if (id && isUnique(`${tag}#${escapeCss(id)}`)) {
@@ -84,7 +95,7 @@ export function installHomeElementPickerHitTest(channel: GeneratedAppChannel):
              'data-dao-node-id', 'data-dao-action', 'data-dao-feed-link',
              'data-testid', 'data-test', 'data-filter']) {
         const value = element.getAttribute(name);
-        if (value) return `${tag}${attributeSelector(name, value)}`;
+        if (value && isUnique(tag + attributeSelector(name, value))) return `${tag}${attributeSelector(name, value)}`;
       }
       let index = 1;
       let sibling = element.previousElementSibling;
@@ -94,7 +105,7 @@ export function installHomeElementPickerHitTest(channel: GeneratedAppChannel):
       }
       return `${tag}:nth-of-type(${index})`;
     };
-    const stableSelector = (element: HTMLElement): string => {
+    const stableSelector = (element: Element): string => {
       const tag = element.tagName.toLowerCase();
       for (const name of [
              'data-dao-node-id', 'data-dao-action', 'data-dao-feed-link',
@@ -106,7 +117,7 @@ export function installHomeElementPickerHitTest(channel: GeneratedAppChannel):
         if (isUnique(selector)) return selector;
       }
       const parts: string[] = [];
-      let current: HTMLElement|null = element;
+      let current: Element|null = element;
       while (current && current !== document.body) {
         parts.unshift(pathPart(current));
         const candidate = parts.join(' > ');
@@ -115,9 +126,10 @@ export function installHomeElementPickerHitTest(channel: GeneratedAppChannel):
       }
       return parts.join(' > ');
     };
+    const nodeId = componentId(element);
     const finish = () => {
-      const nodeId = element.dataset['daoNodeId'];
-      const text = cleanText(element.innerText || element.textContent, 300);
+      const text = cleanText(
+          (element instanceof HTMLElement && element.innerText) || element.textContent, 300);
       const name = cleanText(
           element.getAttribute('aria-label') ||
               element.getAttribute('title') || text,
@@ -137,6 +149,7 @@ export function installHomeElementPickerHitTest(channel: GeneratedAppChannel):
         requestId,
         result: {
           status: 'selected',
+          nodeId,
           url: location.href,
           title: document.title || '',
           label: name || nodeId || element.tagName.toLowerCase(),
@@ -164,9 +177,10 @@ export function installHomeElementPickerHitTest(channel: GeneratedAppChannel):
         },
       }, 'dao://home');
     };
-    const nodeId = element.dataset['daoNodeId'];
-    if (command.type === 'select' && nodeId) {
-      void channel.call('selection.set', {nodeId})
+    if (command.type === 'select') {
+      // The picker owns its target through the attachment. Dismissing it must
+      // not leave an implicit selection in the Home document.
+      void channel.call('selection.set', {nodeId: ''})
           .then(finish, finish);
     } else {
       finish();
@@ -354,12 +368,8 @@ function installRuntime(): void {
         .catch(() => {});
   });
   document.addEventListener('click', event => {
-    const target = event.target instanceof Element ?
-        event.target.closest<HTMLElement>('[data-dao-node-id]') : null;
-    const nodeId = target?.dataset['daoNodeId'];
-    if (nodeId && /^[a-zA-Z0-9._-]{1,128}$/.test(nodeId)) {
-      void channel.call('selection.set', {nodeId});
-    }
+    const nodeId = event.target instanceof Element ? componentId(event.target) : '';
+    void channel.call('selection.set', {nodeId}).catch(() => {});
   }, {capture: true});
   window.addEventListener('pagehide', () => {
     uninstallActionNavigation();

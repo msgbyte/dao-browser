@@ -531,6 +531,10 @@ void DaoAgentUIHandler::OnJavascriptDisallowed() {
 
 void DaoAgentUIHandler::RegisterMessages() {
   web_ui()->RegisterMessageCallback(
+      "validateHomeSelection",
+      base::BindRepeating(&DaoAgentUIHandler::HandleValidateHomeSelection,
+                          base::Unretained(this)));
+  web_ui()->RegisterMessageCallback(
       "validateHomeEdit",
       base::BindRepeating(&DaoAgentUIHandler::HandleValidateHomeEdit,
                           base::Unretained(this)));
@@ -843,6 +847,7 @@ void DaoAgentUIHandler::AbortAgentTurn(DaoToolError error) {
   }
   agent_turn_session_.reset();
   agent_turn_lease_.reset();
+  home_agent_tools_.reset();
   home_turn_authorization_.reset();
   agent_turn_unavailable_error_.reset();
   active_turn_id_.clear();
@@ -1105,6 +1110,25 @@ void DaoAgentUIHandler::HandleValidateHomeEdit(const base::ListValue& args) {
   ResolveJavascriptCallback(args[0], base::Value(valid));
 }
 
+void DaoAgentUIHandler::HandleValidateHomeSelection(
+    const base::ListValue& args) {
+  AllowJavascript();
+  if (args.size() < 2 || !args[0].is_string() || !args[1].is_dict()) {
+    return;
+  }
+  const auto& request = args[1].GetDict();
+  const auto* turn = request.FindString("turnId");
+  const auto* pick = request.Find("homeSelection");
+  auto* target = agent_turn_session_ ? ResolveTargetContents() : nullptr;
+  auto* home = GetHomeUI(target);
+  const bool valid =
+      home && turn && pick &&
+      target->GetBrowserContext() == Profile::FromWebUI(web_ui()) &&
+      OwnsActiveHomeTurn(*turn, target->GetWeakPtr()) &&
+      home->ResolvePickedSelection(*pick).has_value();
+  ResolveJavascriptCallback(args[0], base::Value(valid));
+}
+
 void DaoAgentUIHandler::HandleBeginAgentTurn(const base::ListValue& args) {
   AllowJavascript();
   if (args.size() < 1 || !args[0].is_string()) {
@@ -1113,8 +1137,10 @@ void DaoAgentUIHandler::HandleBeginAgentTurn(const base::ListValue& args) {
   const std::string callback_id = args[0].GetString();
   std::string history_claim_token;
   const base::Value* home_edit = nullptr;
+  const base::Value* home_selection = nullptr;
   if (args.size() > 1 && args[1].is_dict()) {
     home_edit = args[1].GetDict().Find("homeEdit");
+    home_selection = args[1].GetDict().Find("homeSelection");
     const std::string* token =
         args[1].GetDict().FindString("historyClaimToken");
     if (token && token->size() <= 64) {
@@ -1144,6 +1170,21 @@ void DaoAgentUIHandler::HandleBeginAgentTurn(const base::ListValue& args) {
                                           "The original Home is no longer active."));
     return;
   }
+  std::optional<HomeSelection> picked;
+  if (home_selection) {
+    auto* home = GetHomeUI(contents);
+    if (home && contents->GetBrowserContext() == Profile::FromWebUI(web_ui())) {
+      picked = home->ResolvePickedSelection(*home_selection);
+    }
+    if (!picked || home_edit || !history_claim_token.empty()) {
+      clear_history_claim();
+      ResolvePageToolError(
+          callback_id,
+          MakeDaoToolError(DaoToolErrorCode::kToolCancelled,
+                           "The selected Home document changed."));
+      return;
+    }
+  }
   AbortAgentTurn(MakeDaoToolError(DaoToolErrorCode::kToolCancelled,
                                   "Previous Dao Agent turn was replaced."));
   pending_begin_callback_id_ = callback_id;
@@ -1169,7 +1210,7 @@ void DaoAgentUIHandler::HandleBeginAgentTurn(const base::ListValue& args) {
                                     "Dao Agent"});
   if (!acquired.has_value()) {
     DaoToolError error = LocalizeAgentToolError(std::move(acquired).error());
-    if (home_edit || error.code != DaoToolErrorCode::kAgentControlBusy) {
+    if (home_edit || picked || error.code != DaoToolErrorCode::kAgentControlBusy) {
       clear_history_claim();
       FinishPendingBeginAgentTurn(callback_id);
       ResolvePageToolError(callback_id, std::move(error));
@@ -1224,6 +1265,8 @@ void DaoAgentUIHandler::HandleBeginAgentTurn(const base::ListValue& args) {
         profile ? DaoHomeProjectServiceFactory::GetForProfile(profile)
                 : nullptr;
     if (service) {
+      home_agent_tools_ = std::make_unique<DaoHomeAgentTools>(
+          service, picked.value_or(home_ui->GetSelection()));
       const bool claimed_history = service->ClaimHistoryBootstrap(
           contents, history_claim_token, active_turn_id_);
       if (claimed_history) {
@@ -1318,13 +1361,9 @@ void DaoAgentUIHandler::HandleExecuteHomeTool(const base::ListValue& args) {
             "Dao Home tools require the exact active dao://home tab."));
     return;
   }
-  if (!home_agent_tools_) {
-    home_agent_tools_ = std::make_unique<DaoHomeAgentTools>(
-        DaoHomeProjectServiceFactory::GetForProfile(profile));
-  }
   auto* home_ui = GetHomeUI(target);
   scoped_refptr<DaoHomeMutationLease> mutation_lease;
-  if (home_ui && home_turn_authorization_ &&
+  if (home_ui && home_agent_tools_ && home_turn_authorization_ &&
       home_turn_authorization_->IsValid()) {
     mutation_lease =
         base::MakeRefCounted<DaoHomeMutationLease>(home_turn_authorization_);
@@ -1918,10 +1957,25 @@ void DaoAgentUIHandler::HandleCaptureScreenshot(const base::ListValue& args) {
   if (args.size() < 1 || !args[0].is_string()) {
     return;
   }
+  base::DictValue arguments = args.size() >= 2 && args[1].is_dict()
+                                  ? args[1].GetDict().Clone()
+                                  : base::DictValue();
+  if (const auto* pick = arguments.Find("homeSelection")) {
+    auto* target = GetActivePageContents();
+    auto* home = GetHomeUI(target);
+    if (!home || target != ResolveTargetContents() ||
+        target->GetBrowserContext() != Profile::FromWebUI(web_ui()) ||
+        !home->ResolvePickedSelection(*pick)) {
+      ResolvePageToolError(
+          args[0].GetString(),
+          MakeDaoToolError(DaoToolErrorCode::kToolCancelled,
+                           "The selected Home document changed."));
+      return;
+    }
+    arguments.Remove("homeSelection");
+  }
   ExecutePageTool(args[0].GetString(), "capture_screenshot",
-                  args.size() >= 2 && args[1].is_dict()
-                      ? args[1].GetDict().Clone()
-                      : base::DictValue());
+                  std::move(arguments));
 }
 
 void DaoAgentUIHandler::HandleScrollPage(const base::ListValue& args) {

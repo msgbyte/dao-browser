@@ -5,9 +5,11 @@
 #ifndef DAO_BROWSER_HOME_DAO_HOME_AGENT_TOOLS_H_
 #define DAO_BROWSER_HOME_DAO_HOME_AGENT_TOOLS_H_
 
+#include <map>
 #include <string>
 
 #include "base/functional/callback.h"
+#include "base/functional/callback_helpers.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
 #include "base/values.h"
@@ -34,12 +36,14 @@ class DaoHomeAgentTools {
                                    HomePreviewRequirements requirements,
                                    Callback callback)>;
 
-  explicit DaoHomeAgentTools(DaoHomeProjectService* service);
+  explicit DaoHomeAgentTools(DaoHomeProjectService* service,
+                             HomeSelection selection = {});
   ~DaoHomeAgentTools();
 
   DaoHomeAgentTools(const DaoHomeAgentTools&) = delete;
   DaoHomeAgentTools& operator=(const DaoHomeAgentTools&) = delete;
 
+  // Convenience overload for tests without an Agent WebUI turn.
   void Execute(std::string name, base::DictValue arguments, Callback callback);
   void Execute(std::string name,
                base::DictValue arguments,
@@ -68,9 +72,25 @@ class DaoHomeAgentTools {
                   OwnerValidator owner_validator,
                   std::string agent_turn_id);
 
+  struct OwnedDraft {
+    std::string turn_id;
+    scoped_refptr<DaoHomeMutationLease> authorization;
+    base::ScopedClosureRunner discard;
+  };
+
   raw_ptr<DaoHomeProjectService> service_;
+  const HomeSelection selection_;
+  // History bootstrap has its own transaction and never enters this table.
+  std::map<std::string, OwnedDraft> owned_drafts_;
+  scoped_refptr<DaoHomeMutationLease> test_turn_;
   ConnectorRunner connector_runner_;
   PreviewRunner preview_runner_;
+  // Only trusted, non-content metrics for the most recent ordinary preview.
+  std::string last_preview_draft_id_;
+  std::string last_preview_turn_id_;
+  std::string last_preview_revision_;
+  std::string last_preview_entry_;
+  base::DictValue last_preview_inspection_;
   base::WeakPtrFactory<DaoHomeAgentTools> weak_factory_{this};
 };
 

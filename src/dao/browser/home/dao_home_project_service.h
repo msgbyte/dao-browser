@@ -21,6 +21,7 @@
 #include "base/memory/weak_ptr.h"
 #include "base/threading/sequence_bound.h"
 #include "base/time/time.h"
+#include "base/timer/timer.h"
 #include "base/types/expected.h"
 #include "base/values.h"
 #include "components/keyed_service/core/keyed_service.h"
@@ -195,8 +196,14 @@ class DaoHomeProjectService : public KeyedService {
 
   base::expected<HomePermissionBatchRequest, HomeError> RequestPermission(
       const HomeDraft& draft,
-      const base::flat_set<std::string>& connector_ids);
+      const base::flat_set<std::string>& connector_ids,
+      scoped_refptr<DaoHomeMutationLease> agent_authorization = nullptr);
   const std::optional<HomePermissionBatchRequest>& GetPendingPermission() const;
+  // Keep the requesting Agent turn alive until this exact prompt is resolved.
+  using PermissionDecisionCallback =
+      base::OnceCallback<void(const base::flat_set<std::string>&)>;
+  void WaitForPermissionDecision(const std::string& request_id,
+                                 PermissionDecisionCallback callback);
   bool CancelPermission(const std::string& request_id);
   bool IsDraftConnectorApproved(const std::string& draft_id,
                                 const std::string& connector_id) const;
@@ -280,14 +287,13 @@ class DaoHomeProjectService : public KeyedService {
                              ResultCallback<HomeVersion> callback,
                              scoped_refptr<DaoHomeMutationLease> authorization);
   bool HasActiveHistoryBootstrapForTurn(const std::string& agent_turn_id) const;
+  bool OwnsBootstrapDraft(const std::string& agent_turn_id,
+                          const std::string& draft_id) const;
   void CancelHistoryBootstrapForOwner(content::WebContents* owner);
   void CancelHistoryBootstrapForTurn(const std::string& agent_turn_id);
   void ClearHistoryBootstrapForOwner(content::WebContents* owner);
   void ClearHistoryBootstrapForClaim(const std::string& claim_token);
   void ClearHistoryBootstrapForTurn(const std::string& agent_turn_id);
-  void SetSelectedNode(std::string node_id);
-  const std::string& selected_node() const { return selected_node_; }
-  void ClearSelectedNode();
 
   base::WeakPtr<DaoHomeProjectService> GetWeakPtr();
 
@@ -301,7 +307,8 @@ class DaoHomeProjectService : public KeyedService {
   base::RepeatingCallbackList<void(CollectionMatcher, const char*)>
       collection_invalidation_observers_;
   void NotifyProjectChanged(std::string_view changed_connector = {});
-  void NotifyPermissionChanged();
+  void NotifyPermissionChanged(
+      const base::flat_set<std::string>& selected_ids = {});
   void NotifyBootstrapPermissionChanged();
   bool ValidateBootstrapContext(
       const std::string& expected_turn_id,
@@ -340,6 +347,9 @@ class DaoHomeProjectService : public KeyedService {
   std::string active_bootstrap_turn_id_;
   std::string active_bootstrap_base_revision_;
   std::string current_revision_;
+  // Only declared, ungranted sources on the last observed revision can be
+  // reconnected without a manifest change. Invalidated on any grant change.
+  base::flat_set<std::string> disconnected_connector_ids_;
   base::RepeatingCallback<bool()> active_bootstrap_owner_validator_;
   bool bootstrap_permission_preparing_ = false;
   std::optional<HomePermissionBatchRequest> bootstrap_permission_request_;
@@ -348,8 +358,9 @@ class DaoHomeProjectService : public KeyedService {
   base::flat_set<std::string> bootstrap_completed_connector_ids_;
   base::flat_set<std::string> bootstrap_successful_connector_ids_;
   std::string bootstrap_connector_test_in_flight_;
-  std::string selected_node_;
   std::optional<HomePermissionBatchRequest> pending_permission_;
+  PermissionDecisionCallback permission_decision_;
+  base::OneShotTimer permission_timeout_;
   std::set<std::string> approved_draft_connectors_;
   std::set<std::string> tested_draft_connectors_;
   std::set<std::string> active_preview_drafts_;

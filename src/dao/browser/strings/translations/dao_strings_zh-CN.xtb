@@ -169,7 +169,23 @@
 <translation id="5871520043546374642">迁移已停止</translation>
 <translation id="5873058639175438941">当系统处于深色模式时，使用自动深色模式使网站变暗。</translation>
 <translation id="5874739091759960360">仅在 dao://home 处于打开状态时</translation>
-<translation id="591645459245805338">创建一个只属于你的动态页面，让 Dao 按照你关心的内容来设计。</translation>
+<translation id="6072219735771700222">告诉 Dao 你想看什么，把常用网站和你授权读取的最新动态放在一张私人主页上。</translation>
+<translation id="4837151158968915273">选择根据浏览记录创建时，Dao 会在本机分析近 30 天的记录。Agent 会收到网站地址和主题提示，页面标题和逐条访问记录不会发送。</translation>
+<translation id="3755213429242248212">已授权的网站</translation>
+<translation id="56987004584886226">断开后，主页将停止读取这个来源。你可以随时让 Dao 重新连接。</translation>
+<translation id="8401904466017634309">主页尚未获准读取任何网站。</translation>
+<translation id="4804818685124855865">断开连接</translation>
+<translation id="2078166853528507719">未能断开这个来源，请重试。</translation>
+<translation id="2252279657066205591">从备份恢复</translation>
+<translation id="179340620498322769">从这份备份恢复主页？</translation>
+<translation id="8011604306157790504">Dao 会先检查备份，再打开你的主页。重新授权后，主页才能读取网站内容。</translation>
+<translation id="2147881056961593508">无法导出主页，本次没有下载备份。请重试。</translation>
+<translation id="7923605592884080748">只导出当前版本？</translation>
+<translation id="5613295258406989549">完整的版本历史超出了备份限制。你仍然可以备份当前主页，早期版本会保留在这台设备上。</translation>
+<translation id="4730761177863075908">导出当前版本</translation>
+<translation id="4412455011458776898">未能恢复这个版本，请查看版本历史后重试。</translation>
+<translation id="4924512524377150698">已恢复旧版本</translation>
+<translation id="7616096736703461189">已从备份导入主页</translation>
 <translation id="5942499955694738574">无法重置主页。当前项目没有改变，请重试。</translation>
 <translation id="5953452567010839148">未找到二维码</translation>
 <translation id="6018824944448456809">第 1 步，共 4 步 · 选择来源</translation>
@@ -447,4 +463,8 @@ clean 只删除本地工作区；添加 --close-session 会结束所有共享此
   <translation id="3483376733987395309">Dao 默认</translation>
   <translation id="4512243920914474896">原样输入优先</translation>
   <translation id="3679529874199315536">Arc 风格</translation>
+<translation id="2519222389736584718">将这张预览图发送给 AI 模型？</translation>
+<translation id="5598194438186750538">截图可能包含已登录网站的私人内容。选择分享后，这张图片会加入当前对话并发送给你使用的 AI 模型。</translation>
+<translation id="8606623174554518839">主页草稿截图</translation>
+<translation id="1059406072986461118">分享这张图片</translation>
 </translationbundle>
