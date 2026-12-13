@@ -19,6 +19,12 @@ export interface PageInfo {
   title: string;
 }
 
+export interface HomeElementSelection {
+  documentId: string;
+  revision: string;
+  nodeId: string;
+}
+
 export interface PageCapture extends PageInfo {
   markdown: string;
   // True when Readability couldn't extract an article and we fell back
@@ -46,6 +52,7 @@ export interface PiAttachment {
   // title + domain) instead of the generic document tile.
   daoPageUrl?: string;
   daoPageTitle?: string;
+  homeSelection?: HomeElementSelection;
 }
 
 export interface ScreenshotClip {
@@ -162,6 +169,7 @@ export function buildElementScreenshotAttachment(
     size: Math.ceil(data.length * 3 / 4),
     content: data,
     preview: data,
+    ...(capture.homeSelection ? {homeSelection: capture.homeSelection} : {}),
     daoPageUrl: capture.url,
     daoPageTitle: capture.title,
   };
@@ -209,9 +217,12 @@ const ELEMENT_PICKER_START_SCRIPT = `(function() {
       var app = document.querySelector('dao-home-app');
       var frame = app && app.shadowRoot &&
           app.shadowRoot.querySelector('[data-test="project-frame"]');
-      if (!frame || !frame.contentWindow) {
+      if (!frame || !frame.contentWindow || !frame.dataset.homeDocument ||
+          !frame.dataset.homeRevision) {
         return JSON.stringify({error: 'The Home project frame is unavailable.'});
       }
+      var documentId = frame.dataset.homeDocument;
+      var revision = frame.dataset.homeRevision;
       var priorBridge = window.__dao_element_picker__;
       if (priorBridge && priorBridge.cancel) priorBridge.cancel();
       var bridgeState = {active: true, result: null};
@@ -329,12 +340,23 @@ const ELEMENT_PICKER_START_SCRIPT = `(function() {
           highlight.style.height = Math.round(hoverBounds.height) + 'px';
           return;
         }
-        if (message.type !== 'select') return;
+        if (message.type !== 'select' || !selecting) return;
+        if (!frame.isConnected || frame.dataset.homeDocument !== documentId ||
+            frame.dataset.homeRevision !== revision) {
+          finishHomePicker({status: 'cancelled'});
+          return;
+        }
         if (result.status === 'selected' && result.locator &&
             result.locator.bounds) {
           frameRect = frame.getBoundingClientRect();
           result.url = location.href;
           result.title = document.title || '';
+          result.homePickerId = bridgeRequestId;
+          result.homeSelection = {
+            documentId: documentId,
+            revision: revision,
+            nodeId: typeof result.nodeId === 'string' ? result.nodeId : ''
+          };
           result.locator.bounds.x += Math.round(frameRect.left);
           result.locator.bounds.y += Math.round(frameRect.top);
           result.viewport = {
@@ -362,7 +384,7 @@ const ELEMENT_PICKER_START_SCRIPT = `(function() {
           return true;
         }
       };
-      return JSON.stringify({started: true});
+      return JSON.stringify({started: true, homePickerId: bridgeRequestId});
     }
     var existing = window.__dao_element_picker__;
     if (existing && existing.cancel) existing.cancel();
@@ -767,6 +789,18 @@ export async function startElementPicker(
         text: payload.text,
         locator: payload.locator,
       };
+      if (started['homePickerId'] || payload['homePickerId'] ||
+          /^dao:\/\/home(?:[/?#]|$)/i.test(payload.url)) {
+        const pick = payload.homeSelection;
+        if (!started['homePickerId'] ||
+            payload['homePickerId'] !== started['homePickerId'] ||
+            !pick || !pick.documentId || !pick.revision ||
+            typeof pick.nodeId !== 'string' ||
+            !/^[a-zA-Z0-9._-]{0,128}$/.test(pick.nodeId)) {
+          return null;
+        }
+        capture.homeSelection = pick;
+      }
       if (payload.viewport) capture.viewport = payload.viewport;
       return capture;
     }
@@ -789,7 +823,9 @@ export async function captureElementScreenshotFromPage():
   const clip = clampScreenshotClip(capture.locator.bounds, viewport);
   if (!clip) return null;
   const result =
-      await executeLegacyUiPageTool('capture_screenshot', {clip}) as
+      await executeLegacyUiPageTool('capture_screenshot', {
+        clip, ...(capture.homeSelection ? {homeSelection: capture.homeSelection} : {}),
+      }) as
       {
         data?: string;
         format?: string;

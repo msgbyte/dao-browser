@@ -2,7 +2,7 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
-import type {PageInfo, PiAttachment} from './dao_page_capture.js';
+import type {HomeElementSelection, PageInfo, PiAttachment} from './dao_page_capture.js';
 
 export interface ElementLocator {
   role: string;
@@ -23,6 +23,7 @@ export interface ElementViewport {
 
 export interface ElementContextCapture extends PageInfo {
   contextId?: string;
+  homeSelection?: HomeElementSelection;
   label: string;
   text: string;
   locator: ElementLocator;
@@ -122,16 +123,34 @@ function readStoredElementContexts(): ElementContextCapture[] {
     const raw = getStorage()?.getItem(REUSABLE_ELEMENT_CONTEXT_STORAGE_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
-    if (Array.isArray(parsed)) {
-      return parsed.filter(isElementContextCapture)
-          .map(normalizeElementContext);
-    }
-    return isElementContextCapture(parsed) ?
-        [normalizeElementContext(parsed)] :
-        [];
+    const contexts = (Array.isArray(parsed) ? parsed : [parsed])
+        .filter(isElementContextCapture);
+    const reusable = contexts.filter(context => !isHomePick(context));
+    if (reusable.length !== contexts.length) writeStoredElementContexts(reusable);
+    return reusable.map(normalizeElementContext);
   } catch (_) {
     return [];
   }
+}
+
+function isHomeUrl(url: unknown): boolean {
+  return typeof url === 'string' && /^dao:\/\/home(?:[/?#]|$)/i.test(url);
+}
+
+function isHomePick(context: ElementContextCapture): boolean {
+  return !!context.homeSelection || isHomeUrl(context.url);
+}
+
+// A Home pick may only reach the model on its authorized turn. Older
+// attachments with a Home URL but no document binding cannot be validated.
+export function canSendAttachmentToModel(
+    attachment: unknown, selection?: HomeElementSelection|null): boolean {
+  if (!isRecord(attachment)) return false;
+  const pick = attachment['homeSelection'];
+  if (pick === undefined) return !isHomeUrl(attachment['daoPageUrl']);
+  return !!selection && isRecord(pick) &&
+      pick['documentId'] === selection.documentId &&
+      pick['revision'] === selection.revision;
 }
 
 function writeStoredElementContexts(contexts: ElementContextCapture[]): void {
@@ -161,6 +180,7 @@ function compactLine(label: string, value: string | string[]): string {
 }
 
 export function setReusableElementContext(context: ElementContextCapture): void {
+  if (isHomePick(context)) return;
   reusableElementContexts = [normalizeElementContext(context)];
   writeStoredElementContexts(reusableElementContexts);
 }
@@ -168,6 +188,7 @@ export function setReusableElementContext(context: ElementContextCapture): void 
 export function addReusableElementContext(
     context: ElementContextCapture): ElementContextCapture {
   const normalized = normalizeElementContext(context);
+  if (isHomePick(context)) return normalized;
   const next = reusableElementContexts.slice();
   const existingIndex =
       next.findIndex(item => item.contextId === normalized.contextId);
@@ -228,6 +249,10 @@ export function buildElementContextAttachment(capture: ElementContextCapture):
   };
   const json = JSON.stringify(payload, null, 2);
   const lines = [
+    ...(capture.homeSelection ? [
+      compactLine('data-dao-node-id', capture.homeSelection.nodeId),
+      compactLine('selector', capture.locator.css.slice(0, 512)),
+    ] : []),
     compactLine('role', capture.locator.role),
     compactLine('name', capture.locator.name),
     compactLine('text', capture.text),
@@ -252,6 +277,7 @@ export function buildElementContextAttachment(capture: ElementContextCapture):
     size: new TextEncoder().encode(json).length,
     content: utf8ToBase64(json),
     extractedText,
+    ...(capture.homeSelection ? {homeSelection: capture.homeSelection} : {}),
     daoPageUrl: capture.url,
     daoPageTitle: capture.title,
   };

@@ -34,6 +34,7 @@ const dict: Dictionary = {
   'chat.attach.element.pick_selected': '已添加元素:{label}',
   'chat.attach.element.pick_cancelled': '已取消点选元素',
   'chat.attach.element.pick_failed': '点选元素失败',
+  'chat.attach.element.home_changed': '未能发送所选的主页内容。请在当前主页重新选取。',
   'chat.attach.element_screenshot.label': '元素截图',
   'chat.attach.element_screenshot.dismiss_title': '不附带这张元素截图',
   'chat.attach.element_screenshot.pick_tooltip': '从页面截取一个元素',

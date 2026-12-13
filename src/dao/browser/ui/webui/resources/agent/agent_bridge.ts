@@ -1345,7 +1345,11 @@ export async function executeTool(
       }
       const result = await callBrowserNative(
                          'captureScreenshot',
-                         args['clip'] ? {clip: args['clip']} : undefined) as
+                         args['clip'] ? {
+                           clip: args['clip'],
+                           ...(context === 'legacy_ui_one_shot' && args['homeSelection'] ?
+                               {homeSelection: args['homeSelection']} : {}),
+                         } : undefined) as
           {
             data?: string;
             format?: string;

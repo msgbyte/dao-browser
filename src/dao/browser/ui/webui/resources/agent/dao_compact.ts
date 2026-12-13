@@ -19,6 +19,7 @@
 // are dropped from the kept tail because partial pairs would break provider
 // validation.
 
+import {canSendAttachmentToModel} from './dao_element_context.js';
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 import * as pi from './vendor/pi_runtime_bundle.js';
 
@@ -258,6 +259,7 @@ function attachmentsText(m: PiMessage): string {
     return '';
   }
   return m.attachments
+      .filter(attachment => canSendAttachmentToModel(attachment))
       .map((attachment, index) => attachmentSummaryText(attachment, index))
       .filter(Boolean)
       .join('\n\n');

@@ -49,6 +49,7 @@ const dict: Dictionary = {
   'chat.attach.element.pick_selected': 'Added element: {label}',
   'chat.attach.element.pick_cancelled': 'Element picking cancelled',
   'chat.attach.element.pick_failed': 'Element picking failed',
+  'chat.attach.element.home_changed': 'Could not send this Home selection. Select the item again on the current Home.',
   'chat.attach.element_screenshot.label': 'element screenshot',
   'chat.attach.element_screenshot.dismiss_title':
       "Don't attach this screenshot",

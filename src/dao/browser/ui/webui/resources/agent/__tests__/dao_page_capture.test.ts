@@ -428,4 +428,54 @@ describe('dao_page_capture native probes', () => {
         'executeScript',
         expect.objectContaining({lockTab: false}));
   });
+
+  it('keeps a Home screenshot bound to the frame and revision that were picked',
+     async () => {
+       vi.useFakeTimers();
+       const homeSelection = {documentId: 'doc-a', revision: 'v1', nodeId: 'card-a'};
+       try {
+         executeToolMock
+             .mockResolvedValueOnce({result: JSON.stringify({
+               started: true, homePickerId: 'pick-a',
+             })})
+             .mockResolvedValueOnce({result: JSON.stringify({
+               status: 'selected', homePickerId: 'pick-a', homeSelection,
+               url: 'dao://home/', title: 'Home', label: 'Card', text: 'Live value',
+               viewport: {width: 400, height: 500},
+               locator: {bounds: {x: 5, y: 10, width: 100, height: 50}},
+             })})
+             .mockResolvedValueOnce({data: 'image', format: 'jpeg'});
+         const result = captureElementScreenshotFromPage();
+         await vi.advanceTimersByTimeAsync(150);
+         await expect(result).resolves.toMatchObject({homeSelection, content: 'image'});
+         expect(executeToolMock).toHaveBeenNthCalledWith(
+             3, 'capture_screenshot', {homeSelection,
+               clip: {x: 5, y: 10, width: 100, height: 50, scale: 1}},
+             {context: 'legacy_ui_one_shot'});
+       } finally {
+         vi.useRealTimers();
+       }
+     });
+
+  it('ignores a prior Home pick when polling switches to another document',
+     async () => {
+       vi.useFakeTimers();
+       try {
+         executeToolMock
+             .mockResolvedValueOnce({result: JSON.stringify({
+               started: true, homePickerId: 'pick-a',
+             })})
+             .mockResolvedValueOnce({result: JSON.stringify({
+               status: 'selected', homePickerId: 'pick-b',
+               homeSelection: {documentId: 'doc-b', revision: 'v1', nodeId: 'other'},
+               url: 'dao://home/', title: 'Home', label: 'Card', text: 'Live value',
+               locator: {},
+             })});
+         const result = startElementPicker();
+         await vi.advanceTimersByTimeAsync(150);
+         await expect(result).resolves.toBeNull();
+       } finally {
+         vi.useRealTimers();
+       }
+     });
 });

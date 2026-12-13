@@ -112,6 +112,41 @@ describe('compactAgentMessages', () => {
         .toBeGreaterThan(100);
   });
 
+  it('excludes Home picks and their filenames from summary requests', async () => {
+    const homeSelection = {documentId: 'doc', revision: 'v1', nodeId: 'card-a'};
+    const page = {fileName: 'page.md', extractedText: 'ordinary page text'};
+    const message = {
+      role: 'user-with-attachments' as const,
+      content: 'Move the selected card',
+      timestamp: 1,
+      attachments: [
+        page,
+        {homeSelection, fileName: 'Private card.element.json',
+         extractedText: 'selector: #card-a\ntext: confidential content'},
+        {homeSelection, fileName: 'Private photo.jpg', content: 'image-bytes'},
+        {daoPageUrl: 'dao://home/feed', extractedText: 'legacy Home pick'},
+      ],
+    };
+    const agent = {
+      state: {
+        systemPrompt: 'system',
+        model: {id: 'gpt-4.1', provider: 'openai', contextWindow: 8000},
+        isStreaming: false,
+        messages: [message, {role: 'user' as const, content: 'Next', timestamp: 2}],
+      },
+    };
+
+    await compactAgentMessages(agent);
+
+    const [, context] = piMocks.stream.mock.calls[0];
+    const prompt = context.messages[0].content;
+    expect(prompt).toContain('Move the selected card');
+    expect(prompt).toContain('ordinary page text');
+    expect(prompt).not.toMatch(/Private|card-a|confidential|legacy Home pick/);
+    expect(estimateMessagesTokens([message])).toEqual(
+        estimateMessagesTokens([{...message, attachments: [page]}]));
+  });
+
   it('compacts the latest turn when keeping it would stay over budget',
      async () => {
     const oversizedToolResult = 'tool output '.repeat(4000);

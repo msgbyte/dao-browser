@@ -1949,6 +1949,157 @@ describe('dao-chat-view element picker', () => {
     }
   });
 
+  it.each(['dismiss', 'new session', 'remove Home screenshot'])(
+      'rechecks picks after asynchronous page capture (%s)', async action => {
+        const send = vi.fn();
+        const {view, iface} = await mountChatViewWithSend(send);
+        const chat = view as any;
+        chat.suppressChipAttachOnce_ = false;
+        const home = action === 'remove Home screenshot';
+        const image = {
+          id: 'dao-element-shot-1', type: 'image', content: 'private bytes',
+          homeSelection: {documentId: 'doc', revision: 'v1', nodeId: 'card'},
+        };
+        const editor = Object.assign(document.createElement('message-editor'), {
+          attachments: home ? [image] : [],
+        });
+        iface.appendChild(editor);
+        pickerMocks.callNative.mockResolvedValue({
+          success: true, turnId: 'turn',
+          homeContext: {active: home, revision: 'v1'},
+        });
+        let finish!: () => void;
+        const pending = new Promise<void>(resolve => finish = resolve);
+        chat.maybeAttachPage_ = vi.fn(async (attachments: unknown[]) => {
+          await pending;
+          return attachments;
+        });
+        chat.maybeAttachSelection_ = async (attachments: unknown[]) => attachments;
+        chat.maybeBuildMemoryContextText_ = async () => null;
+        try {
+          if (!home) {
+            pickerMocks.startElementPicker.mockResolvedValueOnce(sampleContext())
+                .mockResolvedValueOnce({...sampleContext(), label: 'Keep this'});
+            await chat.onElementPickClick_();
+            await chat.onElementPickClick_();
+          }
+          const sent = iface.sendMessage('Explain this', editor.attachments);
+          await vi.waitFor(() => expect(chat.maybeAttachPage_).toHaveBeenCalledOnce());
+          if (action === 'new session') {
+            chat.startNewSession();
+          } else if (home) {
+            editor.attachments = [];
+          } else {
+            chat.onElementContextDismiss_(chat.pendingElementContexts_[0].contextId);
+          }
+          finish();
+          await sent;
+          if (action === 'dismiss') {
+            expect(send).toHaveBeenCalledWith('Explain this', [
+              expect.objectContaining({fileName: 'Keep this.element.json'}),
+            ]);
+          } else {
+            expect(send).not.toHaveBeenCalled();
+          }
+          expect(pickerMocks.callNative).toHaveBeenCalledWith(
+              'endAgentTurn', {turnId: 'turn'});
+        } finally {
+          finish();
+          clearTabWatchTimer(view);
+        }
+      });
+
+  it('omits historical and unbound Home picks from later prompts', async () => {
+    const {view} = await mountChatViewWithSend(vi.fn());
+    try {
+      const messages = (view as any).agent_.convertToLlm([{
+        role: 'user-with-attachments', content: 'Explain this',
+        attachments: [
+          {daoPageUrl: 'dao://home/feed', extractedText: 'legacy card'},
+          {homeSelection: {documentId: 'doc', revision: 'v1', nodeId: 'card'},
+           extractedText: 'private card'},
+          {daoPageUrl: 'https://example.com', extractedText: 'ordinary text'},
+        ],
+      }]);
+      expect(messages[0].content).toBe('ordinary text\n\nExplain this');
+    } finally {
+      clearTabWatchTimer(view);
+    }
+  });
+
+  it.each(['element', 'screenshot', 'stale revision', 'stale document',
+           'dismissed', 'changed before dispatch'])(
+      'pins a Home pick to its visible attachment (%s)', async state => {
+        const homeSelection = {documentId: 'doc-a', revision: 'v1', nodeId: 'card-a'};
+        const image = {
+          id: 'dao-element-shot-1', type: 'image', content: 'image-bytes',
+          mimeType: 'image/jpeg', daoPageUrl: 'dao://home/', homeSelection,
+        };
+        const dispatch = vi.fn();
+        const send = vi.fn(async (content, attachments) => {
+          const messages = [{role: 'user-with-attachments', content, attachments}];
+          const payload = chat.agent_.convertToLlm(messages);
+          await chat.agent_.onPayload?.();
+          dispatch(payload);
+        });
+        const {view, iface} = await mountChatViewWithSend(send);
+        const chat = view as any;
+        chat.suppressChipAttachOnce_ = false;
+        chat.maybeAttachPage_ = async (attachments: unknown[]) => attachments;
+        chat.maybeAttachSelection_ = async (attachments: unknown[]) => attachments;
+        chat.maybeBuildMemoryContextText_ = async () => null;
+        pickerMocks.startElementPicker.mockResolvedValue(
+            {...sampleContext(), url: 'dao://home/', homeSelection});
+        pickerMocks.callNative.mockImplementation(async method => {
+          if (method === 'beginAgentTurn') {
+            return state === 'stale document' ? {error: 'cancelled'} : {
+              success: true, turnId: 'turn', homeContext: {
+                active: true, revision: state === 'stale revision' ? 'v2' : 'v1',
+              },
+            };
+          }
+          if (method === 'validateHomeSelection') {
+            return state !== 'changed before dispatch';
+          }
+          return {};
+        });
+        const notify = vi.fn();
+        view.addEventListener('show-toast', notify);
+        try {
+          const screenshot = state === 'screenshot' || state === 'stale document';
+          if (!screenshot) {
+            await chat.onElementPickClick_();
+            expect(chat.pendingElementContexts_).toHaveLength(1);
+            expect(localStorage.getItem('dao_reusable_element_context') || '')
+                .not.toContain('dao://home/');
+            if (state === 'dismissed') {
+              chat.onElementContextDismiss_(chat.pendingElementContexts_[0].contextId);
+            }
+          }
+          await iface.sendMessage('Move this', screenshot ? [image] : []);
+          expect(pickerMocks.callNative).toHaveBeenCalledWith(
+              'beginAgentTurn', state === 'dismissed' ? undefined : {homeSelection},
+              {cancelMethod: 'cancelBeginAgentTurn'});
+          if (state === 'dismissed') {
+            expect(send).toHaveBeenCalledWith('Move this', []);
+          } else if (state === 'element' || state === 'screenshot') {
+            expect(send).toHaveBeenCalledWith('Move this', [
+              expect.objectContaining({homeSelection}),
+            ]);
+            expect(pickerMocks.callNative).toHaveBeenCalledWith(
+                'validateHomeSelection', {turnId: 'turn', homeSelection});
+            const payload = JSON.stringify(dispatch.mock.calls);
+            expect(payload).toContain(screenshot ? 'image-bytes' : 'card-a');
+            expect(payload).not.toContain('doc-a');
+          } else {
+            expect(dispatch).not.toHaveBeenCalled();
+            expect(notify).toHaveBeenCalled();
+          }
+        } finally {
+          clearTabWatchTimer(view);
+        }
+      });
+
   it.each(['regenerate', 'retry', 'edit'])(
       'keeps browser control active throughout %s', async action => {
         const {view} = await mountChatViewWithSend(vi.fn());
@@ -2164,10 +2315,18 @@ describe('dao-chat-view element picker', () => {
           if (params.name === 'home_get_manifest') {
             return {has_project: true, revision: 'v1', manifest: {entry: 'start.html'}};
           }
-          if (params.name === 'home_list_files') return ['start.html', 'style.css'];
+          if (params.name === 'home_list_files') {
+            return ['start.html', 'style.css', 'dao/design.md', 'dao/preferences.json'];
+          }
           if (params.name === 'home_read_file' && state !== 'read failure') {
-            expect(params.arguments).toEqual({revision: 'v1', path: 'start.html'});
-            return {revision: 'v1', path: 'start.html', contents: '<main>My reading list</main>'};
+            const files: Record<string, string> = {
+              'start.html': '<main>My reading list</main>',
+              'dao/design.md': 'Compact editorial grid',
+              'dao/preferences.json': '{"density":"compact"}',
+            };
+            const path = params.arguments.path;
+            expect(params.arguments.revision).toBe('v1');
+            return {revision: 'v1', path, contents: files[path]};
           }
           return {error: 'read failed'};
         });
@@ -2182,7 +2341,10 @@ describe('dao-chat-view element picker', () => {
             expect(modelInputs).toHaveLength(1);
             expect(modelInputs[0]).toContain('My reading list');
             expect(modelInputs[0]).toContain('style.css');
+            expect(modelInputs[0]).toContain('Compact editorial grid');
+            expect(modelInputs[0]).toContain('density');
             expect(JSON.stringify(chat.agent_.state.messages)).not.toContain('My reading list');
+            expect(JSON.stringify(chat.agent_.state.messages)).not.toContain('Compact editorial grid');
             chat.agent_.continue = dispatch;
             await chat.retryFromUserIndex_(0);
             expect(pickerMocks.callNative).toHaveBeenCalledWith(
@@ -2192,7 +2354,7 @@ describe('dao-chat-view element picker', () => {
             expect(modelInputs[1]).toBe(modelInputs[0]);
             expect(pickerMocks.callNative.mock.calls.filter(
                 ([method, params]) => method === 'executeHomeTool' &&
-                    params.name === 'home_read_file')).toHaveLength(2);
+                    params.name === 'home_read_file')).toHaveLength(6);
           } else if (state.endsWith('before dispatch')) {
             expect(send).toHaveBeenCalledOnce();
             expect(modelInputs).toHaveLength(0);

@@ -60,6 +60,18 @@ describe('dao_element_context store', () => {
     expect(getReusableElementContext()).toBeNull();
   });
 
+  it('keeps current and legacy Home picks out of reusable page context', () => {
+    const home = {...sampleContext(), url: 'dao://home/'};
+    localStorage.setItem(REUSABLE_ELEMENT_CONTEXT_STORAGE_KEY, JSON.stringify([home]));
+    expect(getReusableElementContexts()).toEqual([]);
+    addReusableElementContext({...home, homeSelection: {
+      documentId: 'doc', revision: 'r1', nodeId: 'weather',
+    }});
+    expect(getReusableElementContexts()).toEqual([]);
+    expect(localStorage.getItem(REUSABLE_ELEMENT_CONTEXT_STORAGE_KEY))
+        .not.toContain('dao://home');
+  });
+
   it('adds, persists, and removes multiple reusable element contexts', () => {
     const first = addReusableElementContext(sampleContext());
     const second = addReusableElementContext(
