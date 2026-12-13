@@ -16,6 +16,7 @@ import {
 import type {ToolDefinition} from './agent_bridge.js';
 import {getCatalogEntries} from './browser_tool_catalog.js';
 import {registerDaoToolRenderers} from './dao_tool_renderer.js';
+import {isHomeTool} from './home_tools.js';
 import {isToolEnabled} from './tool_catalog.js';
 
 // pi-agent-core's AgentTool is carried in the vendored runtime bundle. We
@@ -81,7 +82,8 @@ function adaptOne(def: ToolDefinition, browserTools: Set<string>): AgentTool {
     description: def.function.description,
     parameters: def.function.parameters,
     label: name.replace(/_/g, ' '),
-    executionMode: browserTools.has(name) ? 'sequential' : undefined,
+    executionMode: browserTools.has(name) || isHomeTool(name) ?
+        'sequential' : undefined,
     execute: async (
         _toolCallId: string,
         params: Record<string, unknown>,
@@ -168,7 +170,9 @@ export function createBrowserToolExecutionHooks() {
   const completed = new WeakMap<object, Set<object>>();
   return {
     beforeToolCall({assistantMessage, toolCall}: ToolCallContext) {
-      if (!browserTools.has(toolCall.name)) return undefined;
+      if (!browserTools.has(toolCall.name) && !isHomeTool(toolCall.name)) {
+        return undefined;
+      }
       const succeeded = completed.get(assistantMessage);
       for (const part of assistantMessage.content) {
         if (part === toolCall) break;

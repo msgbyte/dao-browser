@@ -37,7 +37,11 @@ describe('Home contextual Agent tools', () => {
       'home_apply_patch',
       'home_replace_files',
       'home_add_asset',
+      'home_read_draft',
+      'home_diff',
       'home_preview',
+      'home_inspect',
+      'home_screenshot',
       'home_publish',
       'home_rollback',
       'home_list_connectors',
@@ -264,7 +268,32 @@ describe('Home contextual Agent tools', () => {
     }
   });
 
+  it('offers draft iteration only for ordinary Home creation and editing', () => {
+    for (const revision of ['', 'revision-1']) {
+      setHomeToolContext({active: true, revision});
+      const tools = new Map(getHomeToolDefinitions().map(
+          ({function: tool}) => [tool.name, tool.parameters]));
+      for (const name of ['home_apply_patch', 'home_replace_files', 'home_add_asset']) {
+        expect(tools.get(name)?.properties.parent_draft_id?.type).toBe('string');
+        expect(tools.get(name)?.required).not.toContain('parent_draft_id');
+      }
+      for (const name of ['home_read_draft', 'home_diff', 'home_inspect', 'home_screenshot']) {
+        expect(tools.get(name)?.required).toEqual(
+            name === 'home_read_draft' ? ['base_revision', 'draft_id', 'path'] :
+                                        ['base_revision', 'draft_id']);
+      }
+    }
+    setHomeToolContext({active: true, revision: '', bootstrapKind: 'history'});
+    for (const {function: tool} of getHomeToolDefinitions()) {
+      expect(['home_read_draft', 'home_diff', 'home_inspect', 'home_screenshot'])
+          .not.toContain(tool.name);
+      expect(tool.parameters.properties).not.toHaveProperty('parent_draft_id');
+    }
+  });
+
   it('keeps every Home tool controllable from settings', () => {
+    setHomeToolContext({active: true, revision: 'revision-1'});
+    const names = new Set(getHomeToolDefinitions().map(tool => tool.function.name));
     setHomeToolContext({
       active: true,
       revision: 'revision-1',
@@ -272,8 +301,8 @@ describe('Home contextual Agent tools', () => {
     });
     const homeGroup = TOOL_GROUPS.find(group => group.id === 'home');
 
-    expect(homeGroup?.toolNames).toEqual(
-        getHomeToolDefinitions().map(tool => tool.function.name));
+    getHomeToolDefinitions().forEach(tool => names.add(tool.function.name));
+    expect(homeGroup?.toolNames).toEqual([...names]);
   });
 
   it('clears stale context instead of accepting an inactive replacement', () => {

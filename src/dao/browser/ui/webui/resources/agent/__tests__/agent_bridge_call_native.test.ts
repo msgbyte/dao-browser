@@ -50,6 +50,22 @@ describe('callNative', () => {
     await expect(promise).resolves.toBe(true);
   });
 
+  it('waits for the Home source decision within the current turn', async () => {
+    vi.useFakeTimers();
+    const send = vi.fn();
+    vi.stubGlobal('chrome', {send});
+    const promise = executeTool('home_request_source_access', {
+      base_revision: 'head', draft_id: 'draft', connector_id: 'feed',
+    });
+    const settled = vi.fn();
+    promise.then(settled, settled);
+    await vi.advanceTimersByTimeAsync(60000);
+    expect(settled).not.toHaveBeenCalled();
+    const [, [callbackId]] = send.mock.calls[0]!;
+    cr.webUIResponse(callbackId, true, {granted: false});
+    await expect(promise).resolves.toEqual({granted: false});
+  });
+
   it('does not time out while bootstrap source approval awaits the user',
      async () => {
        vi.useFakeTimers();

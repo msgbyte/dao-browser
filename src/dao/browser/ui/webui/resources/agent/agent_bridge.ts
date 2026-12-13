@@ -1163,7 +1163,11 @@ export async function executeTool(
   if (isHomeTool(name)) {
     return await callNative('executeHomeTool', {name, arguments: args}, {
       signal: options.signal,
-      timeoutMs: name === 'home_request_bootstrap_sources' ? null : undefined,
+      timeoutMs: name === 'home_request_bootstrap_sources' ? null :
+          name === 'home_screenshot' || name === 'home_request_source_access' ?
+              150_000 :
+          name === 'home_preview' || name === 'home_test_connector' ||
+              name === 'home_collect_sample' ? 30_000 : undefined,
     });
   }
   if (context === 'model' &&

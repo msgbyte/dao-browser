@@ -26,7 +26,8 @@ vi.mock('../agent_bridge.js', () => ({
   executeTool: (...args: unknown[]) => mocks.executeTool(...args),
   recordToolCall: (...args: unknown[]) => mocks.recordToolCall(...args),
   getAgentToolDefinitions: () =>
-      [tool('web_search'), tool('close_tab'), tool('activate_skill')],
+      [tool('web_search'), tool('close_tab'), tool('activate_skill'),
+       tool('home_preview'), tool('home_publish')],
 }));
 
 vi.mock('../dao_tool_renderer.js', () => ({
@@ -51,6 +52,10 @@ describe('pi_tool_adapter', () => {
         .toBe('sequential');
     expect(adapted.find(t => t.name === 'web_search').executionMode)
         .toBeUndefined();
+    expect(adapted.find(t => t.name === 'home_preview').executionMode)
+        .toBe('sequential');
+    expect(adapted.find(t => t.name === 'home_publish').executionMode)
+        .toBe('sequential');
   });
 
   it('skips browser actions after execution or validation errors in the same batch', () => {
@@ -64,6 +69,11 @@ describe('pi_tool_adapter', () => {
     expect(hooks.beforeToolCall(context)?.block).toBe(true);
     hooks.afterToolCall({assistantMessage, toolCall: first, isError: true});
     expect(hooks.beforeToolCall(context)?.block).toBe(true);
+    const preview = {type: 'toolCall', name: 'home_preview'};
+    const publish = {type: 'toolCall', name: 'home_publish'};
+    expect(hooks.beforeToolCall({
+      assistantMessage: {content: [preview, publish]}, toolCall: publish,
+    })?.block).toBe(true);
     hooks.afterToolCall({assistantMessage, toolCall: first, isError: false});
     expect(hooks.beforeToolCall(context)).toBeUndefined();
     expect(hooks.beforeToolCall({
@@ -154,9 +164,10 @@ describe('pi_tool_adapter', () => {
 
     const adapted = buildAgentTools();
 
-    expect(adapted.map(t => t.name)).toEqual(['web_search', 'activate_skill']);
+    expect(adapted.map(t => t.name)).toEqual(
+        ['web_search', 'activate_skill', 'home_preview', 'home_publish']);
     expect(mocks.registerDaoToolRenderers).toHaveBeenCalledWith(
-        ['web_search', 'close_tab', 'activate_skill']);
+        ['web_search', 'close_tab', 'activate_skill', 'home_preview', 'home_publish']);
   });
 
   it.each([
