@@ -76,6 +76,13 @@ class DaoHomeProjectService : public KeyedService {
                 ResultCallback<std::string> callback);
   void GetDraft(const std::string& draft_id,
                 ResultCallback<HomeDraft> callback);
+  void ReadDraftText(const std::string& base_revision,
+                     const std::string& draft_id,
+                     const std::string& relative_path,
+                     ResultCallback<std::string> callback);
+  void DiffDraft(const std::string& base_revision,
+                 const std::string& draft_id,
+                 ResultCallback<HomeDraftDiff> callback);
   void ReadActivePreviewFile(const std::string& draft_id,
                              const std::string& relative_path,
                              ResultCallback<std::string> callback);
@@ -128,19 +135,22 @@ class DaoHomeProjectService : public KeyedService {
                   const std::string& patch,
                   const std::string& summary,
                   ResultCallback<HomeDraft> callback,
-                  std::string agent_turn_id = {});
+                  std::string agent_turn_id = {},
+                  const std::string& parent_draft_id = {});
   void ReplaceFiles(
       const std::string& base_revision,
       const std::vector<std::pair<std::string, std::string>>& files,
       const std::string& summary,
       ResultCallback<HomeDraft> callback,
-      std::string agent_turn_id = {});
+      std::string agent_turn_id = {},
+      const std::string& parent_draft_id = {});
   void AddAsset(const std::string& base_revision,
                 const std::string& relative_path,
                 const std::string& base64_contents,
                 const std::string& summary,
                 ResultCallback<HomeDraft> callback,
-                std::string agent_turn_id = {});
+                std::string agent_turn_id = {},
+                const std::string& parent_draft_id = {});
   void Publish(const std::string& draft_id,
                HomeRevisionKind kind,
                ResultCallback<HomeVersion> callback,
@@ -170,7 +180,8 @@ class DaoHomeProjectService : public KeyedService {
   void Reset(const std::string& base_revision,
              ResultCallback<void> callback,
              scoped_refptr<DaoHomeMutationLease> authorization);
-  void ExportProject(ResultCallback<std::string> callback);
+  void ExportProject(ResultCallback<std::string> callback,
+                     bool current_only = false);
   void ImportProject(const std::string& base_revision,
                      const std::string& package_json,
                      const std::string& summary,
@@ -179,7 +190,8 @@ class DaoHomeProjectService : public KeyedService {
   void GrantConnector(const std::string& connector_id,
                       ResultCallback<void> callback);
   void RevokeConnector(const std::string& connector_id,
-                       ResultCallback<void> callback);
+                       ResultCallback<void> callback,
+                       std::optional<std::string> base_revision = std::nullopt);
 
   base::expected<HomePermissionBatchRequest, HomeError> RequestPermission(
       const HomeDraft& draft,

@@ -801,6 +801,24 @@ void DaoHomeProjectService::GetDraft(const std::string& draft_id,
       .Then(std::move(callback));
 }
 
+void DaoHomeProjectService::ReadDraftText(
+    const std::string& base_revision,
+    const std::string& draft_id,
+    const std::string& relative_path,
+    ResultCallback<std::string> callback) {
+  store_.AsyncCall(&DaoHomeProjectStore::ReadDraftText)
+      .WithArgs(base_revision, draft_id, relative_path)
+      .Then(std::move(callback));
+}
+
+void DaoHomeProjectService::DiffDraft(const std::string& base_revision,
+                                      const std::string& draft_id,
+                                      ResultCallback<HomeDraftDiff> callback) {
+  store_.AsyncCall(&DaoHomeProjectStore::DiffDraft)
+      .WithArgs(base_revision, draft_id)
+      .Then(std::move(callback));
+}
+
 void DaoHomeProjectService::ReadActivePreviewFile(
     const std::string& draft_id,
     const std::string& relative_path,
@@ -896,9 +914,10 @@ void DaoHomeProjectService::ApplyPatch(const std::string& base_revision,
                                        const std::string& patch,
                                        const std::string& summary,
                                        ResultCallback<HomeDraft> callback,
-                                       std::string agent_turn_id) {
+                                       std::string agent_turn_id,
+                                       const std::string& parent_draft_id) {
   store_.AsyncCall(&DaoHomeProjectStore::ApplyPatch)
-      .WithArgs(base_revision, patch, summary)
+      .WithArgs(base_revision, patch, summary, parent_draft_id)
       .Then(base::BindOnce(
           [](base::WeakPtr<DaoHomeProjectService> self,
              std::string agent_turn_id, ResultCallback<HomeDraft> callback,
@@ -930,9 +949,10 @@ void DaoHomeProjectService::ReplaceFiles(
     const std::vector<std::pair<std::string, std::string>>& files,
     const std::string& summary,
     ResultCallback<HomeDraft> callback,
-    std::string agent_turn_id) {
+    std::string agent_turn_id,
+    const std::string& parent_draft_id) {
   store_.AsyncCall(&DaoHomeProjectStore::ReplaceFiles)
-      .WithArgs(base_revision, files, summary)
+      .WithArgs(base_revision, files, summary, parent_draft_id)
       .Then(base::BindOnce(
           [](base::WeakPtr<DaoHomeProjectService> self,
              std::string agent_turn_id, ResultCallback<HomeDraft> callback,
@@ -964,9 +984,11 @@ void DaoHomeProjectService::AddAsset(const std::string& base_revision,
                                      const std::string& base64_contents,
                                      const std::string& summary,
                                      ResultCallback<HomeDraft> callback,
-                                     std::string agent_turn_id) {
+                                     std::string agent_turn_id,
+                                     const std::string& parent_draft_id) {
   store_.AsyncCall(&DaoHomeProjectStore::AddAsset)
-      .WithArgs(base_revision, relative_path, base64_contents, summary)
+      .WithArgs(base_revision, relative_path, base64_contents, summary,
+                parent_draft_id)
       .Then(base::BindOnce(
           [](base::WeakPtr<DaoHomeProjectService> self,
              std::string agent_turn_id, ResultCallback<HomeDraft> callback,
@@ -1140,8 +1162,10 @@ void DaoHomeProjectService::Reset(
 }
 
 void DaoHomeProjectService::ExportProject(
-    ResultCallback<std::string> callback) {
+    ResultCallback<std::string> callback,
+    bool current_only) {
   store_.AsyncCall(&DaoHomeProjectStore::ExportProject)
+      .WithArgs(current_only)
       .Then(std::move(callback));
 }
 
@@ -1194,10 +1218,12 @@ void DaoHomeProjectService::GrantConnector(const std::string& connector_id,
           weak_factory_.GetWeakPtr(), connector_id, std::move(callback)));
 }
 
-void DaoHomeProjectService::RevokeConnector(const std::string& connector_id,
-                                            ResultCallback<void> callback) {
+void DaoHomeProjectService::RevokeConnector(
+    const std::string& connector_id,
+    ResultCallback<void> callback,
+    std::optional<std::string> base_revision) {
   store_.AsyncCall(&DaoHomeProjectStore::RevokeConnector)
-      .WithArgs(connector_id)
+      .WithArgs(connector_id, std::move(base_revision))
       .Then(base::BindOnce(
           [](base::WeakPtr<DaoHomeProjectService> self,
              std::string connector_id, ResultCallback<void> callback,

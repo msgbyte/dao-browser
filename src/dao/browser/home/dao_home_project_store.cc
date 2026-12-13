@@ -48,7 +48,8 @@ constexpr char kPackageKind[] = "dao-home-project";
 constexpr int64_t kMaxProjectBytes = 20 * 1024 * 1024;
 constexpr int kMaxProjectFiles = 500;
 constexpr int64_t kMaxHistoryBytes = 100 * 1024 * 1024;
-constexpr size_t kMaxImportedVersions = 100;
+constexpr size_t kMaxPackageBytes = 2 * kMaxHistoryBytes;
+constexpr size_t kMaxPackageVersions = 100;
 
 #if BUILDFLAG(IS_WIN)
 // Windows does not recurse through reparse points. Include directories so
@@ -418,7 +419,41 @@ std::vector<std::string> ChangedPaths(const V4APatch& patch) {
   return paths;
 }
 
+HomeDraftDiff CompareSnapshots(const HomeFileSnapshot& before,
+                               const HomeFileSnapshot& after) {
+  HomeDraftDiff diff;
+  for (const auto& [path, contents] : after) {
+    diff.after_bytes += static_cast<int>(contents.size());
+    const auto old = before.find(path);
+    if (old == before.end()) {
+      diff.added.push_back(path);
+    } else if (old->second != contents) {
+      diff.modified.push_back(path);
+    }
+  }
+  for (const auto& [path, contents] : before) {
+    diff.before_bytes += static_cast<int>(contents.size());
+    if (!after.contains(path)) {
+      diff.deleted.push_back(path);
+    }
+  }
+  return diff;
+}
+
 }  // namespace
+
+HomeDraftDiff::HomeDraftDiff() = default;
+HomeDraftDiff::~HomeDraftDiff() = default;
+HomeDraftDiff::HomeDraftDiff(HomeDraftDiff&&) noexcept = default;
+HomeDraftDiff& HomeDraftDiff::operator=(HomeDraftDiff&&) noexcept = default;
+
+std::vector<std::string> HomeDraftDiff::ChangedPaths() const {
+  std::vector<std::string> paths = added;
+  paths.insert(paths.end(), modified.begin(), modified.end());
+  paths.insert(paths.end(), deleted.begin(), deleted.end());
+  std::ranges::sort(paths);
+  return paths;
+}
 
 DaoHomeProjectStore::DraftState::DraftState() = default;
 DaoHomeProjectStore::DraftState::DraftState(
@@ -618,18 +653,6 @@ base::expected<HomeDraft, HomeError> DaoHomeProjectStore::StageSnapshot(
   if (!previous.has_value()) {
     return base::unexpected(previous.error());
   }
-  std::set<std::string> changed;
-  for (const auto& [path, contents] : files) {
-    auto old = previous->find(path);
-    if (old == previous->end() || old->second != contents) {
-      changed.insert(path);
-    }
-  }
-  for (const auto& [path, contents] : *previous) {
-    if (!files.contains(path)) {
-      changed.insert(path);
-    }
-  }
   const base::FilePath draft_path = temporary_root_.AppendASCII(
       base::Uuid::GenerateRandomV4().AsLowercaseString());
   if (!base::CreateDirectory(draft_path)) {
@@ -656,7 +679,8 @@ base::expected<HomeDraft, HomeError> DaoHomeProjectStore::StageSnapshot(
                                                 : written.error());
   }
   auto draft = RegisterDraft(base_revision, summary, draft_path,
-                             {changed.begin(), changed.end()}, "");
+                             CompareSnapshots(*previous, files).ChangedPaths(),
+                             "");
   if (!draft.has_value()) {
     return draft;
   }
@@ -776,7 +800,8 @@ base::expected<std::string, HomeError> DaoHomeProjectStore::ReadFile(
   if (!IsValidHomeRelativePath(relative_path)) {
     return base::unexpected(HomeError::kInvalidPath);
   }
-  base::FilePath path = RevisionPath(revision).AppendASCII(relative_path);
+  const base::FilePath path =
+      RevisionPath(revision).Append(base::FilePath::FromUTF8Unsafe(relative_path));
   if (base::IsLink(path)) {
     return base::unexpected(HomeError::kInvalidPath);
   }
@@ -807,7 +832,8 @@ base::expected<std::string, HomeError> DaoHomeProjectStore::ReadDraftFile(
   if (!IsValidHomeRelativePath(relative_path)) {
     return base::unexpected(HomeError::kInvalidPath);
   }
-  const base::FilePath path = draft->second.path.AppendASCII(relative_path);
+  const base::FilePath path =
+      draft->second.path.Append(base::FilePath::FromUTF8Unsafe(relative_path));
   if (base::IsLink(path)) {
     return base::unexpected(HomeError::kInvalidPath);
   }
@@ -817,6 +843,84 @@ base::expected<std::string, HomeError> DaoHomeProjectStore::ReadDraftFile(
                                                    : HomeError::kNotFound);
   }
   return contents;
+}
+
+base::expected<base::FilePath, HomeError> DaoHomeProjectStore::ResolveDraftPath(
+    const std::string& base_revision,
+    const std::string& draft_id) const {
+  if (base_revision != current_revision_) {
+    return base::unexpected(HomeError::kStaleRevision);
+  }
+  const auto found = drafts_.find(draft_id);
+  if (found == drafts_.end()) {
+    return base::unexpected(HomeError::kInvalidDraft);
+  }
+  if (found->second.draft.base_revision != base_revision) {
+    return base::unexpected(HomeError::kStaleRevision);
+  }
+  return found->second.path;
+}
+
+base::expected<base::FilePath, HomeError> DaoHomeProjectStore::EditSource(
+    const std::string& base_revision,
+    const std::string& parent_draft_id) const {
+  if (!parent_draft_id.empty()) {
+    return ResolveDraftPath(base_revision, parent_draft_id);
+  }
+  if (base_revision != current_revision_) {
+    return base::unexpected(HomeError::kStaleRevision);
+  }
+  return base_revision.empty() ? base::FilePath() : RevisionPath(base_revision);
+}
+
+base::expected<std::string, HomeError> DaoHomeProjectStore::ReadDraftText(
+    const std::string& base_revision,
+    const std::string& draft_id,
+    const std::string& relative_path) const {
+  auto root = ResolveDraftPath(base_revision, draft_id);
+  if (!root.has_value()) {
+    return base::unexpected(root.error());
+  }
+  if (!IsValidHomeSnapshotPath(relative_path)) {
+    return base::unexpected(HomeError::kInvalidPath);
+  }
+  const auto path = root->Append(base::FilePath::FromUTF8Unsafe(relative_path));
+  if (base::IsLink(path) || base::DirectoryExists(path)) {
+    return base::unexpected(HomeError::kInvalidPath);
+  }
+  std::string contents;
+  if (!base::ReadFileToStringWithMaxSize(path, &contents, 256 * 1024)) {
+    return base::unexpected(base::PathExists(path) ? HomeError::kQuotaExceeded
+                                                   : HomeError::kNotFound);
+  }
+  if (contents.find('\0') != std::string::npos ||
+      !base::IsStringUTF8(contents)) {
+    return base::unexpected(HomeError::kUnsupportedFormat);
+  }
+  return contents;
+}
+
+base::expected<HomeDraftDiff, HomeError> DaoHomeProjectStore::DiffDirectory(
+    const base::FilePath& draft_path) const {
+  auto before = GetFileSnapshot(current_revision_);
+  if (!before.has_value()) {
+    return base::unexpected(before.error());
+  }
+  auto after = ReadSnapshotDirectory(draft_path);
+  if (!after.has_value()) {
+    return base::unexpected(after.error());
+  }
+  return CompareSnapshots(*before, *after);
+}
+
+base::expected<HomeDraftDiff, HomeError> DaoHomeProjectStore::DiffDraft(
+    const std::string& base_revision,
+    const std::string& draft_id) const {
+  auto path = ResolveDraftPath(base_revision, draft_id);
+  if (!path.has_value()) {
+    return base::unexpected(path.error());
+  }
+  return DiffDirectory(*path);
 }
 
 base::expected<HomeConnectorBundle, HomeError>
@@ -1252,11 +1356,22 @@ base::expected<HomeDraft, HomeError> DaoHomeProjectStore::RegisterDraft(
     const std::string& summary,
     const base::FilePath& draft_path,
     std::vector<std::string> changed_files,
-    std::string restored_from) {
+    std::string restored_from,
+    bool recompute_changes) {
   auto manifest = ValidateProject(draft_path);
   if (!manifest.has_value()) {
     base::DeletePathRecursively(draft_path);
     return base::unexpected(manifest.error());
+  }
+  // A child can revert an earlier edit. Version metadata must describe the
+  // final bytes relative to the published version, not just the last edit.
+  if (recompute_changes) {
+    auto diff = DiffDirectory(draft_path);
+    if (!diff.has_value()) {
+      base::DeletePathRecursively(draft_path);
+      return base::unexpected(diff.error());
+    }
+    changed_files = diff->ChangedPaths();
   }
   HomeDraft draft;
   draft.id = draft_path.BaseName().AsUTF8Unsafe();
@@ -1294,9 +1409,11 @@ base::expected<HomeDraft, HomeError> DaoHomeProjectStore::RegisterDraft(
 base::expected<HomeDraft, HomeError> DaoHomeProjectStore::ApplyPatch(
     const std::string& base_revision,
     const std::string& patch_text,
-    const std::string& summary) {
-  if (base_revision != current_revision_) {
-    return base::unexpected(HomeError::kStaleRevision);
+    const std::string& summary,
+    const std::string& parent_draft_id) {
+  auto source = EditSource(base_revision, parent_draft_id);
+  if (!source.has_value()) {
+    return base::unexpected(source.error());
   }
   if (summary.empty() || summary.size() > kMaxHomeSummaryBytes) {
     return base::unexpected(HomeError::kInvalidArgument);
@@ -1308,9 +1425,9 @@ base::expected<HomeDraft, HomeError> DaoHomeProjectStore::ApplyPatch(
   const std::string draft_id =
       base::Uuid::GenerateRandomV4().AsLowercaseString();
   const base::FilePath draft_path = temporary_root_.AppendASCII(draft_id);
-  if (!current_revision_.empty()) {
-    if (!base::CopyDirectory(RevisionPath(current_revision_), draft_path,
-                             true)) {
+  if (!source->empty()) {
+    if (!base::CopyDirectory(*source, draft_path, true)) {
+      base::DeletePathRecursively(draft_path);
       return base::unexpected(HomeError::kIoError);
     }
   } else if (!base::CreateDirectory(draft_path)) {
@@ -1323,17 +1440,20 @@ base::expected<HomeDraft, HomeError> DaoHomeProjectStore::ApplyPatch(
     return base::unexpected(WorkspaceErrorToHomeError(applied.error()));
   }
   return RegisterDraft(base_revision, summary, draft_path,
-                       ChangedPaths(patch.value()), /*restored_from=*/"");
+                       ChangedPaths(patch.value()), /*restored_from=*/"",
+                       /*recompute_changes=*/!parent_draft_id.empty());
 }
 
 base::expected<HomeDraft, HomeError> DaoHomeProjectStore::ReplaceFiles(
     const std::string& base_revision,
     const std::vector<std::pair<std::string, std::string>>& files,
-    const std::string& summary) {
-  if (base_revision != current_revision_) {
-    return base::unexpected(HomeError::kStaleRevision);
+    const std::string& summary,
+    const std::string& parent_draft_id) {
+  auto source_root = EditSource(base_revision, parent_draft_id);
+  if (!source_root.has_value()) {
+    return base::unexpected(source_root.error());
   }
-  if (current_revision_.empty()) {
+  if (source_root->empty()) {
     return base::unexpected(HomeError::kNotFound);
   }
   if (summary.empty() || summary.size() > kMaxHomeSummaryBytes ||
@@ -1349,7 +1469,7 @@ base::expected<HomeDraft, HomeError> DaoHomeProjectStore::ReplaceFiles(
       return base::unexpected(HomeError::kInvalidPath);
     }
     const base::FilePath source =
-        RevisionPath(current_revision_).AppendASCII(relative_path);
+        source_root->Append(base::FilePath::FromUTF8Unsafe(relative_path));
     if (!base::PathExists(source) || base::DirectoryExists(source)) {
       return base::unexpected(HomeError::kNotFound);
     }
@@ -1361,12 +1481,14 @@ base::expected<HomeDraft, HomeError> DaoHomeProjectStore::ReplaceFiles(
   const std::string draft_id =
       base::Uuid::GenerateRandomV4().AsLowercaseString();
   const base::FilePath draft_path = temporary_root_.AppendASCII(draft_id);
-  if (!base::CopyDirectory(RevisionPath(current_revision_), draft_path, true)) {
+  if (!base::CopyDirectory(*source_root, draft_path, true)) {
+    base::DeletePathRecursively(draft_path);
     return base::unexpected(HomeError::kIoError);
   }
   WorkspaceQuota quota(draft_path);
   for (const auto& [relative_path, contents] : files) {
-    const base::FilePath target = draft_path.AppendASCII(relative_path);
+    const base::FilePath target =
+        draft_path.Append(base::FilePath::FromUTF8Unsafe(relative_path));
     const std::optional<int64_t> existing_size = base::GetFileSize(target);
     if (!existing_size || *existing_size < 0) {
       base::DeletePathRecursively(draft_path);
@@ -1386,16 +1508,21 @@ base::expected<HomeDraft, HomeError> DaoHomeProjectStore::ReplaceFiles(
   return RegisterDraft(
       base_revision, summary, draft_path,
       std::vector<std::string>(changed_paths.begin(), changed_paths.end()),
-      /*restored_from=*/"");
+      /*restored_from=*/"", /*recompute_changes=*/!parent_draft_id.empty());
 }
 
 base::expected<HomeDraft, HomeError> DaoHomeProjectStore::AddAsset(
     const std::string& base_revision,
     const std::string& relative_path,
     const std::string& base64_contents,
-    const std::string& summary) {
-  if (base_revision != current_revision_) {
-    return base::unexpected(HomeError::kStaleRevision);
+    const std::string& summary,
+    const std::string& parent_draft_id) {
+  auto source = EditSource(base_revision, parent_draft_id);
+  if (!source.has_value()) {
+    return base::unexpected(source.error());
+  }
+  if (source->empty()) {
+    return base::unexpected(HomeError::kNotFound);
   }
   if (summary.empty() || summary.size() > kMaxHomeSummaryBytes) {
     return base::unexpected(HomeError::kInvalidArgument);
@@ -1416,18 +1543,20 @@ base::expected<HomeDraft, HomeError> DaoHomeProjectStore::AddAsset(
   const std::string draft_id =
       base::Uuid::GenerateRandomV4().AsLowercaseString();
   const base::FilePath draft_path = temporary_root_.AppendASCII(draft_id);
-  if (current_revision_.empty() ||
-      !base::CopyDirectory(RevisionPath(current_revision_), draft_path, true)) {
+  if (!base::CopyDirectory(*source, draft_path, true)) {
+    base::DeletePathRecursively(draft_path);
     return base::unexpected(HomeError::kIoError);
   }
-  const base::FilePath target = draft_path.AppendASCII(relative_path);
+  const base::FilePath target =
+      draft_path.Append(base::FilePath::FromUTF8Unsafe(relative_path));
   if (!base::CreateDirectory(target.DirName()) ||
       !base::WriteFile(target, decoded)) {
     base::DeletePathRecursively(draft_path);
     return base::unexpected(HomeError::kIoError);
   }
   return RegisterDraft(base_revision, summary, draft_path, {relative_path},
-                       /*restored_from=*/"");
+                       /*restored_from=*/"",
+                       /*recompute_changes=*/!parent_draft_id.empty());
 }
 
 base::expected<HomeVersion, HomeError> DaoHomeProjectStore::Publish(
@@ -1728,6 +1857,8 @@ base::expected<void, HomeError> DaoHomeProjectStore::Reset(
   const std::vector<HomeVersion> previous_versions = versions_;
   const std::map<std::string, std::string> previous_grants = grants_;
   const std::map<std::string, DraftState> previous_drafts = drafts_;
+  // Operation receipts contain version summaries and are part of the project.
+  auto previous_operations = std::exchange(operations_, {});
   const std::optional<HomeManifest> previous_manifest = current_manifest_;
   const base::FilePath retained_root =
       temporary_root_.AppendASCII("reset-data");
@@ -1742,6 +1873,7 @@ base::expected<void, HomeError> DaoHomeProjectStore::Reset(
     versions_ = previous_versions;
     grants_ = previous_grants;
     drafts_ = previous_drafts;
+    operations_ = std::move(previous_operations);
     current_manifest_ = previous_manifest;
     return restored;
   };
@@ -1781,40 +1913,49 @@ base::expected<void, HomeError> DaoHomeProjectStore::Reset(
   return base::ok();
 }
 
-base::expected<std::string, HomeError> DaoHomeProjectStore::ExportProject()
-    const {
-  if (current_revision_.empty()) {
+base::expected<std::string, HomeError> DaoHomeProjectStore::ExportProject(
+    bool current_only) const {
+  if (current_revision_.empty() || versions_.empty() ||
+      versions_.back().id != current_revision_) {
     return base::unexpected(HomeError::kNotFound);
   }
-  auto files = ListFiles(current_revision_);
-  if (!files.has_value()) {
-    return base::unexpected(files.error());
-  }
-  base::DictValue encoded_files;
-  for (const std::string& path : files.value()) {
-    auto contents = ReadFile(current_revision_, path);
-    if (!contents.has_value()) {
-      return base::unexpected(contents.error());
-    }
-    encoded_files.Set(path, base::Base64Encode(contents.value()));
+  if (!current_only && versions_.size() > kMaxPackageVersions) {
+    return base::unexpected(HomeError::kQuotaExceeded);
   }
   base::ListValue versions;
   base::DictValue revision_files;
   int64_t history_bytes = 0;
   for (const HomeVersion& version : versions_) {
-    versions.Append(VersionToValue(version));
+    if (current_only && version.id != current_revision_) {
+      continue;
+    }
+    auto metadata = VersionToValue(version);
+    if (current_only) {
+      // The exported head must be a standalone root even after a rollback.
+      metadata.Set("parent", "");
+      metadata.Set("restored_from", "");
+    }
+    versions.Append(std::move(metadata));
     auto revision_paths = ListFiles(version.id);
     if (!revision_paths.has_value()) {
       return base::unexpected(revision_paths.error());
     }
+    if (revision_paths->empty()) {
+      return base::unexpected(HomeError::kNotFound);
+    }
+    if (revision_paths->size() > kMaxProjectFiles) {
+      return base::unexpected(HomeError::kQuotaExceeded);
+    }
     base::DictValue encoded_revision;
+    int64_t project_bytes = 0;
     for (const std::string& path : revision_paths.value()) {
       auto contents = ReadFile(version.id, path);
       if (!contents.has_value()) {
         return base::unexpected(contents.error());
       }
+      project_bytes += contents->size();
       history_bytes += contents->size();
-      if (history_bytes > kMaxHistoryBytes) {
+      if (project_bytes > kMaxProjectBytes || history_bytes > kMaxHistoryBytes) {
         return base::unexpected(HomeError::kQuotaExceeded);
       }
       encoded_revision.Set(path, base::Base64Encode(contents.value()));
@@ -1833,13 +1974,16 @@ base::expected<std::string, HomeError> DaoHomeProjectStore::ExportProject()
       "`dao.session`, `dao.navigation`, and `dao.media` capabilities require "
       "the Dao Home runtime. Source approvals, credentials, live collected "
       "content, and Agent data are intentionally excluded from this export.\n");
-  package.Set("files", std::move(encoded_files));
+  package.Set("files", revision_files.FindDict(current_revision_)->Clone());
   package.Set("versions", std::move(versions));
   package.Set("revision_files", std::move(revision_files));
   std::string serialized;
   if (!base::JSONWriter::WriteWithOptions(
           package, base::JSONWriter::OPTIONS_PRETTY_PRINT, &serialized)) {
     return base::unexpected(HomeError::kIoError);
+  }
+  if (serialized.size() > kMaxPackageBytes) {
+    return base::unexpected(HomeError::kQuotaExceeded);
   }
   return serialized;
 }
@@ -1851,7 +1995,7 @@ base::expected<HomeDraft, HomeError> DaoHomeProjectStore::ImportProject(
   if (base_revision != current_revision_) {
     return base::unexpected(HomeError::kStaleRevision);
   }
-  if (package_json.size() > kMaxHistoryBytes * 2) {
+  if (package_json.size() > kMaxPackageBytes) {
     return base::unexpected(HomeError::kQuotaExceeded);
   }
   std::optional<base::Value> parsed =
@@ -1872,7 +2016,7 @@ base::expected<HomeDraft, HomeError> DaoHomeProjectStore::ImportProject(
       *encoding != "base64" || !files || files->empty() ||
       files->size() > kMaxProjectFiles || !exported_revision ||
       !package_versions || package_versions->empty() ||
-      package_versions->size() > kMaxImportedVersions || !revision_files ||
+      package_versions->size() > kMaxPackageVersions || !revision_files ||
       revision_files->size() != package_versions->size()) {
     return base::unexpected(HomeError::kUnsupportedFormat);
   }
@@ -1917,7 +2061,8 @@ base::expected<HomeDraft, HomeError> DaoHomeProjectStore::ImportProject(
       if (project_bytes > kMaxProjectBytes || *aggregate_bytes > max_bytes) {
         return base::unexpected(HomeError::kQuotaExceeded);
       }
-      const base::FilePath target = output.AppendASCII(relative_path);
+      const base::FilePath target =
+          output.Append(base::FilePath::FromUTF8Unsafe(relative_path));
       if (!base::CreateDirectory(target.DirName()) ||
           !base::WriteFile(target, decoded)) {
         return base::unexpected(HomeError::kIoError);
@@ -2080,7 +2225,11 @@ base::expected<void, HomeError> DaoHomeProjectStore::GrantConnector(
 }
 
 base::expected<void, HomeError> DaoHomeProjectStore::RevokeConnector(
-    const std::string& connector_id) {
+    const std::string& connector_id,
+    std::optional<std::string> base_revision) {
+  if (base_revision && *base_revision != current_revision_) {
+    return base::unexpected(HomeError::kStaleRevision);
+  }
   const auto previous = grants_;
   grants_.erase(connector_id);
   auto persisted = PersistState();

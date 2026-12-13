@@ -668,6 +668,32 @@ TEST_F(DaoHomeProjectStoreTest, PreparesCanonicalHistoryBootstrapConnectors) {
   EXPECT_TRUE(constrained_document->manifest.connectors.empty());
 }
 
+TEST_F(DaoHomeProjectStoreTest, ResetRemovesExternalPublicationRecords) {
+  const auto initial = PublishInitialProject();
+  auto files = store_->GetFileSnapshot(initial.id);
+  ASSERT_TRUE(files.has_value());
+  (*files)["index.html"] = "<main>External edit</main>";
+  auto draft = store_->StageSnapshot(initial.id, *files, "Edit Home");
+  ASSERT_TRUE(draft.has_value());
+  HomeOperationRequest request;
+  request.operation_id = "publish-before-reset";
+  request.method = "draft.publish";
+  request.base_revision = initial.id;
+  request.draft_id = draft->id;
+  request.digest = HomeFileSnapshotDigest(*files);
+  request.summary = "Personal project";
+  auto published = store_->Publish(draft->id, HomeRevisionKind::kUserRequest,
+                                   nullptr, request);
+  ASSERT_TRUE(published.has_value());
+  EXPECT_EQ(HomeError::kStaleRevision, store_->Reset(initial.id, nullptr).error());
+  EXPECT_TRUE(store_->GetOperation(request.operation_id).has_value());
+  ASSERT_TRUE(store_->Reset(published->id, nullptr).has_value());
+  EXPECT_FALSE(store_->GetOperation(request.operation_id).has_value());
+  store_ = std::make_unique<DaoHomeProjectStore>(profile_dir_.GetPath());
+  ASSERT_TRUE(store_->Initialize().has_value());
+  EXPECT_FALSE(store_->GetOperation(request.operation_id).has_value());
+}
+
 TEST_F(DaoHomeProjectStoreTest,
        ResetDeletesProjectHistoryGrantsAndTemporaryDrafts) {
   HomeVersion initial = PublishInitialProject();
@@ -1066,6 +1092,81 @@ TEST_F(DaoHomeProjectStoreTest, HistoryBootstrapRequiresExperience) {
   EXPECT_EQ(HomeRevisionKind::kHistoryBootstrap, published->kind);
 }
 
+TEST_F(DaoHomeProjectStoreTest, ChainedDraftsDiffAgainstPublishedFiles) {
+  HomeVersion initial = PublishInitialProject();
+  auto first = store_->ApplyPatch(initial.id, kStylePatch, "Style");
+  ASSERT_TRUE(first.has_value());
+  auto second = store_->ReplaceFiles(
+      initial.id, {{"index.html", "<main>Updated</main>"},
+                   {"src/styles.css", "main { color: blue; }"}},
+      "Update", first->id);
+  ASSERT_TRUE(second.has_value());
+  auto third = store_->AddAsset(initial.id, "assets/mark.png",
+                                base::Base64Encode(std::string("\0x", 2)),
+                                "Mark", second->id);
+  ASSERT_TRUE(third.has_value());
+  auto last = store_->ApplyPatch(initial.id, R"(*** Begin Patch
+*** Delete File: src/styles.css
+*** Delete File: dao/node-map.json
+*** End Patch
+)", "Remove styles and map", third->id);
+  ASSERT_TRUE(last.has_value());
+  EXPECT_NE(first->id, last->id);
+  EXPECT_EQ("main { color: #1f2c38; }\n",
+            store_->ReadDraftFile(first->id, "src/styles.css").value());
+  EXPECT_EQ("main { color: blue; }",
+            store_->ReadDraftFile(second->id, "src/styles.css").value());
+  EXPECT_EQ("<main>Updated</main>",
+            store_->ReadDraftText(initial.id, last->id, "index.html").value());
+  EXPECT_EQ(HomeError::kUnsupportedFormat,
+            store_->ReadDraftText(initial.id, last->id, "assets/mark.png")
+                .error());
+  EXPECT_EQ(HomeError::kInvalidPath,
+            store_->ReadDraftText(initial.id, last->id, "../index.html")
+                .error());
+  auto diff = store_->DiffDraft(initial.id, last->id);
+  ASSERT_TRUE(diff.has_value());
+  EXPECT_EQ(std::vector<std::string>({"assets/mark.png"}), diff->added);
+  EXPECT_EQ(std::vector<std::string>({"index.html"}), diff->modified);
+  EXPECT_EQ(std::vector<std::string>({"dao/node-map.json"}), diff->deleted);
+  EXPECT_GT(diff->before_bytes, diff->after_bytes);
+  EXPECT_EQ(initial.id, store_->GetSnapshot().revision);
+  auto version = store_->Publish(last->id, HomeRevisionKind::kUserRequest,
+                                 nullptr);
+  ASSERT_TRUE(version.has_value());
+  EXPECT_EQ((std::vector<std::string>{"assets/mark.png", "dao/node-map.json",
+                                      "index.html"}),
+            version->changed_files);
+  EXPECT_EQ(HomeError::kStaleRevision,
+            store_->DiffDraft(initial.id, first->id).error());
+  EXPECT_EQ(HomeError::kStaleRevision,
+            store_->ReadDraftText(version->id, first->id, "index.html").error());
+  EXPECT_EQ(HomeError::kStaleRevision,
+            store_->ApplyPatch(version->id, kStylePatch, "Stale", first->id)
+                .error());
+}
+
+TEST_F(DaoHomeProjectStoreTest, ChainedInitialDraftNeedsItsOwnApproval) {
+  auto first = store_->ApplyPatch("", kInitialPatch, "Start");
+  ASSERT_TRUE(first.has_value());
+  auto second = store_->ReplaceFiles(
+      "", {{"index.html", std::string(256 * 1024 + 1, 'x')}}, "Long",
+      first->id);
+  ASSERT_TRUE(second.has_value());
+  EXPECT_TRUE(second->permission_expansion);
+  EXPECT_EQ(HomeError::kQuotaExceeded,
+            store_->ReadDraftText("", second->id, "index.html").error());
+  auto diff = store_->DiffDraft("", second->id);
+  ASSERT_TRUE(diff.has_value());
+  EXPECT_EQ(0, diff->before_bytes);
+  EXPECT_EQ(5u, diff->added.size());
+  EXPECT_TRUE(diff->modified.empty());
+  EXPECT_TRUE(diff->deleted.empty());
+  EXPECT_EQ(HomeError::kInvalidDraft,
+            store_->AddAsset("", "assets/logo.png", "YQ==", "Logo", "missing")
+                .error());
+}
+
 TEST_F(DaoHomeProjectStoreTest, RejectsStaleBaseWithoutChangingPublishedHead) {
   HomeVersion initial = PublishInitialProject();
   auto draft = store_->ApplyPatch(initial.id, kStylePatch, "Add styles");
@@ -1155,6 +1256,67 @@ TEST_F(DaoHomeProjectStoreTest,
   EXPECT_EQ(HomeError::kCancelled, rollback.error());
   EXPECT_EQ(temporary_entries_before, count_temporary_entries());
   EXPECT_EQ(current->id, store_->GetSnapshot().revision);
+}
+
+TEST_F(DaoHomeProjectStoreTest, BackupRoundTripsUtf8FileNames) {
+  constexpr char kEntry[] = "pages/\u9996\u9875.html";
+  const HomeFileSnapshot files = {
+      {"manifest.json",
+       R"({"format_version":1,"entry":"pages/\u9996\u9875.html","routes":["/"]})"},
+      {kEntry, "<main>Home</main>"}};
+  auto draft = store_->StageSnapshot("", files, "Create Home");
+  ASSERT_TRUE(draft.has_value());
+  auto version = store_->Publish(draft->id, HomeRevisionKind::kInitial, nullptr);
+  ASSERT_TRUE(version.has_value());
+  auto backup = store_->ExportProject();
+  ASSERT_TRUE(backup.has_value());
+  ASSERT_TRUE(store_->Reset(version->id, nullptr).has_value());
+  auto imported = store_->ImportProject("", *backup, "Restore backup");
+  ASSERT_TRUE(imported.has_value());
+  auto contents = store_->ReadDraftFile(imported->id, kEntry);
+  ASSERT_TRUE(contents.has_value());
+  EXPECT_EQ(files.at(kEntry), *contents);
+}
+
+TEST_F(DaoHomeProjectStoreTest, ExportOverLimitCanRestoreOnlyCurrentVersion) {
+  HomeVersion initial = PublishInitialProject();
+  std::string head = initial.id;
+  for (size_t i = 1; i < 100; ++i) {
+    auto restored = store_->Rollback(head, initial.id, "Restore", nullptr);
+    ASSERT_TRUE(restored.has_value());
+    head = restored->id;
+  }
+  EXPECT_TRUE(store_->ExportProject().has_value());
+  auto current = store_->Rollback(head, initial.id, "Last restore", nullptr);
+  ASSERT_TRUE(current.has_value());
+  auto all = store_->ExportProject();
+  ASSERT_FALSE(all.has_value());
+  EXPECT_EQ(HomeError::kQuotaExceeded, all.error());
+
+  auto backup = store_->ExportProject(/*current_only=*/true);
+  ASSERT_TRUE(backup.has_value());
+  ASSERT_TRUE(store_->Reset(current->id, nullptr).has_value());
+  auto draft = store_->ImportProject("", *backup, "Import backup");
+  ASSERT_TRUE(draft.has_value());
+  auto published = store_->Publish(draft->id, HomeRevisionKind::kImport, nullptr);
+  ASSERT_TRUE(published.has_value());
+  const auto versions = store_->ListVersions();
+  ASSERT_EQ(2u, versions.size());
+  EXPECT_EQ("Last restore", versions.front().summary);
+  EXPECT_TRUE(versions.front().parent.empty());
+  EXPECT_TRUE(versions.front().restored_from.empty());
+  EXPECT_EQ("index.html", store_->GetSnapshot().manifest->entry);
+}
+
+TEST_F(DaoHomeProjectStoreTest, StaleDisconnectDoesNotRevokeCurrentGrant) {
+  HomeVersion initial = PublishInitialProject();
+  ASSERT_TRUE(store_->GrantConnector("fixture-feed").has_value());
+  auto stale = store_->RevokeConnector("fixture-feed", "old-revision");
+  ASSERT_FALSE(stale.has_value());
+  EXPECT_EQ(HomeError::kStaleRevision, stale.error());
+  EXPECT_TRUE(store_->HasGrant("fixture-feed"));
+  EXPECT_TRUE(store_->RevokeConnector("fixture-feed", initial.id).has_value());
+  EXPECT_FALSE(store_->HasGrant("fixture-feed"));
 }
 
 TEST_F(DaoHomeProjectStoreTest, ExportAndImportNeverTransferGrants) {
