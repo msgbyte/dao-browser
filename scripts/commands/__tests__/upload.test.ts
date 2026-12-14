@@ -1,4 +1,6 @@
+import {spawn} from 'node:child_process';
 import {PassThrough} from 'node:stream';
+import {stripVTControlCharacters} from 'node:util';
 import {describe, expect, it, vi} from 'vitest';
 import * as utils from '../../utils.js';
 
@@ -6,13 +8,17 @@ import {
   formatCleanupConfirmation,
   formatCleanupSelectionStatus,
   formatCleanupSpaceEstimate,
-  getAssociatedCleanupIndexes,
   getCleanupCandidates,
+  getCleanupGroups,
   getCleanupSpaceEstimate,
-  getSelectableCleanupIndexes,
   parseR2ListOutput,
   uploadCommand,
 } from '../upload.js';
+
+vi.mock('node:child_process', async importOriginal => ({
+  ...await importOriginal<typeof import('node:child_process')>(),
+  spawn: vi.fn(() => {throw new Error('Unexpected Wrangler invocation');}),
+}));
 
 describe('upload cleanup helpers', () => {
   it('sums known cleanup sizes and reports unknown object sizes', () => {
@@ -199,7 +205,7 @@ describe('upload cleanup helpers', () => {
     ]);
   });
 
-  it('groups Windows metadata with its installer without hiding orphaned metadata', () => {
+  it('groups both platforms by version and keeps orphaned metadata separate', () => {
     const candidates = getCleanupCandidates([
       {key: 'dao-browser-1.0.1-mac-arm64.dmg'},
       {key: 'Dao2.0-1.0.delta'},
@@ -209,23 +215,38 @@ describe('upload cleanup helpers', () => {
       {key: 'other/dao-browser-1.0.1-windows-x64.exe.sha256'},
       {key: 'releases/dao-browser-1.0.0-windows-x64.update.json'},
     ], 0);
-    const associations = getAssociatedCleanupIndexes(candidates);
-    const installerIndex = candidates.findIndex((item) => item.key.endsWith('.exe'));
+    const groups = getCleanupGroups(candidates);
+    expect(groups.map((group) => group.objects.map((item) => item.key))).toEqual([
+      [
+        'dao-browser-1.0.1-mac-arm64.dmg',
+        'Dao2.0-1.0.delta',
+        'releases/dao-browser-1.0.1-windows-x64.exe',
+        'releases/dao-browser-1.0.1-windows-x64.exe.sha256',
+        'releases/dao-browser-1.0.1-windows-x64.update.json',
+      ],
+      ['releases/dao-browser-1.0.0-windows-x64.update.json'],
+      ['other/dao-browser-1.0.1-windows-x64.exe.sha256'],
+    ]);
+  });
 
-    expect((associations.get(installerIndex) || []).map((i) => candidates[i].key))
-        .toEqual([
-          'releases/dao-browser-1.0.1-windows-x64.exe.sha256',
-          'releases/dao-browser-1.0.1-windows-x64.update.json',
-        ]);
-    expect(getSelectableCleanupIndexes(candidates).map((i) => candidates[i].key))
-        .toEqual([
-          'dao-browser-1.0.1-mac-arm64.dmg',
-          'releases/dao-browser-1.0.0-windows-x64.update.json',
-          'other/dao-browser-1.0.1-windows-x64.exe.sha256',
-          'releases/dao-browser-1.0.1-windows-x64.exe',
-        ]);
-    expect((associations.get(0) || []).map((i) => candidates[i].key))
-        .toEqual(['Dao2.0-1.0.delta']);
+  it('orders releases numerically and excludes protected files from mixed versions', () => {
+    const candidates = getCleanupCandidates([
+      {key: 'dao-browser-1.0.10-mac-arm64.dmg'},
+      {key: 'dao-browser-1.0.11-mac-arm64.dmg'},
+      {key: 'dao-browser-1.0.12-mac-arm64.dmg'},
+      {key: 'dao-browser-1.0.9-windows-x64.exe'},
+      {key: 'dao-browser-1.0.10-windows-x64.exe'},
+      {key: 'dao-browser-1.0.11-windows-x64.exe'},
+      {key: 'dao-browser-1.0.11-windows-x64.update.json'},
+    ], 1);
+
+    const groups = getCleanupGroups(candidates);
+    expect(groups.map((group) => group.version)).toEqual(['1.0.9', '1.0.10', '1.0.11']);
+    expect(groups.map((group) => group.objects.map((item) => item.key))).toEqual([
+      ['dao-browser-1.0.9-windows-x64.exe'],
+      ['dao-browser-1.0.10-mac-arm64.dmg', 'dao-browser-1.0.10-windows-x64.exe'],
+      ['dao-browser-1.0.11-mac-arm64.dmg'],
+    ]);
   });
 
   it('counts a selected Windows installer and its metadata in the space estimate', () => {
@@ -234,11 +255,7 @@ describe('upload cleanup helpers', () => {
       {key: 'dao-browser-1.0.1-windows-x64.exe.sha256', size: 512},
       {key: 'dao-browser-1.0.1-windows-x64.update.json'},
     ], 0);
-    const installerIndex = candidates.findIndex((item) => item.key.endsWith('.exe'));
-    expect(installerIndex).toBeGreaterThanOrEqual(0);
-    const selected = [installerIndex,
-      ...(getAssociatedCleanupIndexes(candidates).get(installerIndex) || []),
-    ].map((i) => candidates[i]);
+    const selected = getCleanupGroups(candidates)[0].objects;
 
     expect(getCleanupSpaceEstimate(selected)).toEqual({
       knownBytes: 1536,
@@ -251,7 +268,7 @@ describe('upload cleanup helpers', () => {
         'Estimated space to free: at least 1.5 KB (1 object size unknown) [Y/n] ');
   });
 
-  it('updates Windows companion selection and space totals when selecting and inverting', async () => {
+  it.each(['before', 'after'])('previews one version with --dry-run %s cleanup', async (position) => {
     const input = Object.assign(new PassThrough(), {
       isTTY: true, isRaw: false,
       setRawMode(mode: boolean) {this.isRaw = mode; return this;},
@@ -261,37 +278,61 @@ describe('upload cleanup helpers', () => {
         Object.assign(new PassThrough(), {isTTY: true}) as unknown as typeof process.stdout);
     const output = vi.spyOn(console, 'log').mockImplementation(() => {});
     vi.spyOn(utils, 'which').mockReturnValue('wrangler');
-    vi.stubEnv('R2_BUCKET', 'test-bucket');
+    vi.stubEnv('R2_BUCKET', 'default-bucket');
     vi.stubEnv('CLOUDFLARE_ACCOUNT_ID', 'test-account');
     vi.stubEnv('CLOUDFLARE_API_TOKEN', 'test-token');
-    vi.stubGlobal('fetch', async () => new Response(JSON.stringify({
+    const firstRelease = [
+      {key: 'dao-browser-1.0.1-mac-arm64.dmg', size: 1024},
+      {key: 'Dao2.0-1.0.delta', size: 1024},
+      {key: 'dao-browser-1.0.1-windows-x64.exe', size: 1024},
+      {key: 'dao-browser-1.0.1-windows-x64.exe.sha256', size: 512},
+      {key: 'dao-browser-1.0.1-windows-x64.update.json', size: 512},
+    ];
+    const list = vi.fn(async (_url: URL) => new Response(JSON.stringify({
       success: true,
       result: [
-        {key: 'dao-browser-1.0.1-windows-x64.exe', size: 1024},
-        {key: 'dao-browser-1.0.1-windows-x64.exe.sha256', size: 512},
-        {key: 'dao-browser-1.0.1-windows-x64.update.json', size: 512},
-      ],
+        ...firstRelease,
+        {key: 'dao-browser-1.0.2-mac-arm64.dmg', size: 1024},
+        {key: 'Dao3.0-2.0.delta'},
+      ].map((item) => ({...item, key: 'releases/' + item.key})),
     })));
-    const cleanup = uploadCommand.commands.find((command) => command.name() === 'cleanup')!;
-    const running = cleanup.parseAsync(['--keep', '0', '--dry-run'], {from: 'user'});
+    vi.stubGlobal('fetch', list);
+    const lines = () => output.mock.calls.map((args) => stripVTControlCharacters(args.join('')));
+    const flags = ['--dry-run', '--bucket', 'test-bucket', '--prefix', 'releases/'];
+    const args = position === 'before' ? [...flags, 'cleanup'] : ['cleanup', ...flags];
+    const running = uploadCommand.parseAsync([...args, '--keep', '0'], {from: 'user'});
 
     try {
       await vi.waitFor(() => expect(input.listenerCount('keypress')).toBe(1));
+      const [url] = list.mock.calls[0];
+      expect(url.pathname).toContain('/buckets/test-bucket/objects');
+      expect(url.searchParams.get('prefix')).toBe('releases/');
+      expect(lines().filter((line) => line.includes('1.0.1'))).toEqual([
+        expect.stringMatching(/1\.0\.1\s+4\.0 KB\s+macOS \+ Windows · 5 objects/),
+      ]);
+      expect(lines().at(-2)).toMatch(/1\.0\.2\s+≥1\.0 KB\s+macOS/);
+      expect(lines().at(-1)).toContain('Showing 1-2/2.');
       input.write('a');
-      expect(output.mock.lastCall?.join('')).toContain(
-          'Selected 3/3 objects · Estimated space to free: 2.0 KB');
+      expect(lines().at(-1)).toContain(
+          'Selected 7/7 objects · Estimated space to free: at least 5.0 KB');
       input.write('i');
-      expect(output.mock.lastCall?.join('')).toContain(
-          'Selected 0/3 objects · Estimated space to free: 0 B');
-      input.write(' ');
-      expect(output.mock.lastCall?.join('')).toContain(
-          'Selected 3/3 objects · Estimated space to free: 2.0 KB');
-      input.write(' ');
-      expect(output.mock.lastCall?.join('')).toContain(
-          'Selected 0/3 objects · Estimated space to free: 0 B');
-    } finally {
-      input.write('q');
+      expect(lines().at(-1)).toContain(
+          'Selected 0/7 objects · Estimated space to free: 0 B');
+      input.write('j ');
+      expect(lines().at(-1)).toContain('Selected 2/7 objects');
+      input.write('i');
+      expect(lines().at(-1)).toContain(
+          'Selected 5/7 objects · Estimated space to free: 4.0 KB');
+      input.write('\r');
+      await vi.waitFor(() => expect(lines().at(-1)).toContain('delete releases/dao-browser-1.0.1'));
+      input.write('y\r');
       await running;
+      expect(spawn).not.toHaveBeenCalled();
+      expect(lines().filter((line) => line.startsWith('[dry-run] delete'))).toEqual(
+          firstRelease.map(({key}) => `[dry-run] delete r2://test-bucket/releases/${key}`));
+    } finally {
+      input.end('q\r');
+      await running.catch(() => {});
       vi.unstubAllEnvs();
       vi.unstubAllGlobals();
       vi.restoreAllMocks();
@@ -317,30 +358,34 @@ describe('upload cleanup helpers', () => {
       'Dao14.0-13.0.delta',
     ]);
 
-    const associations = getAssociatedCleanupIndexes(candidates);
-    expect((associations.get(0) || []).map((i) => candidates[i].key)).toEqual([
-      'Dao13.0-12.0.delta',
-    ]);
-    expect((associations.get(1) || []).map((i) => candidates[i].key)).toEqual([
-      'Dao14.0-13.0.delta',
+    const groups = getCleanupGroups(candidates);
+    expect(groups.map((group) => group.objects.map((item) => item.key))).toEqual([
+      ['dao-browser-1.0.44-mac-arm64.dmg', 'Dao13.0-12.0.delta'],
+      ['dao-browser-1.0.45-mac-arm64.dmg', 'Dao14.0-13.0.delta'],
     ]);
   });
 
-  it('hides automatically associated deltas from the interactive picker', () => {
+  it('counts shared deltas once and keeps unmatched builds individually selectable', () => {
     const candidates = getCleanupCandidates([
-      {key: 'dao-browser-1.0.44-mac-arm64.dmg', size: 100},
-      {key: 'dao-browser-1.0.45-mac-arm64.dmg', size: 100},
-      {key: 'dao-browser-1.0.46-mac-arm64.dmg', size: 100},
-      {key: 'Dao13.0-12.0.delta', size: 10},
-      {key: 'Dao14.0-13.0.delta', size: 10},
-      {key: 'Dao15.0-14.0.delta', size: 10},
-    ], 1);
+      {key: 'dao-browser-1.0.44-mac-arm64.dmg'},
+      {key: 'dao-browser-1.0.44-mac-x64.dmg'},
+      {key: 'dao-browser-1.0.45-windows-x64.exe'},
+      {key: 'Dao12.0-11.0.delta'},
+      {key: 'Dao13.0-12.0.delta'},
+      {key: 'Dao13.0-11.0.delta'},
+    ], 0);
 
-    expect(getSelectableCleanupIndexes(candidates).map((i) => candidates[i].key))
-        .toEqual([
-          'dao-browser-1.0.44-mac-arm64.dmg',
-          'dao-browser-1.0.45-mac-arm64.dmg',
-        ]);
+    const groups = getCleanupGroups(candidates);
+    expect(groups.map((group) => group.objects.map((item) => item.key))).toEqual([
+      [
+        'dao-browser-1.0.44-mac-arm64.dmg',
+        'dao-browser-1.0.44-mac-x64.dmg',
+        'Dao13.0-11.0.delta',
+        'Dao13.0-12.0.delta',
+      ],
+      ['dao-browser-1.0.45-windows-x64.exe'],
+      ['Dao12.0-11.0.delta'],
+    ]);
   });
 
   it('does not expose a non-interactive cleanup delete option', () => {

@@ -136,16 +136,19 @@ and read the real bucket. Use `--prefix` to restrict the scanned object keys.
 By default, `--keep 2` protects the latest two versions independently for Mac
 DMGs, Sparkle delta target builds, and Windows x64 releases. Windows installers,
 their `.exe.sha256` checksums, and versioned `.update.json` manifests share the
-same protected version set. Debug installers and unversioned update feeds are
-not cleanup candidates. Candidates are grouped by artifact type and listed
-oldest version first within each group.
+same protected version set. Cleanup skips debug installers and unversioned
+update feeds.
 
-Selecting a Windows installer also selects its matching checksum and manifest
-in the same key directory when present. Metadata without a matching installer
-remains individually selectable. Selected object counts and estimated space
-include these companion files; unknown sizes are reported explicitly. This is
-an estimate of space freed by the selection, not total bucket usage. Review the
-full file list before confirming; `--dry-run` does not delete objects.
+The picker lists one row per release version, oldest first. Press Space to
+select all eligible Mac and Windows installers for that version within the
+scanned prefix. Each row includes the matching Sparkle deltas (paired with Mac
+releases by release order) and each Windows installer's checksum and manifest
+from the same directory. Unmatched deltas and Windows metadata remain
+individually selectable below the releases.
+
+The row size and selection totals include all associated files. A `≥` marks a
+lower bound when some sizes are unknown. Review the full file list before
+confirming. `--dry-run` prints the selected keys without deleting any objects.
 
 ## Prerequisites
 

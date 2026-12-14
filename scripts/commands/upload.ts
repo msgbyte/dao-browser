@@ -45,7 +45,8 @@ export interface CleanupCandidate extends R2Object {
 // when --remote is used; we surface a clear error if either is missing.
 const REQUIRED_ENV = ["CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN"] as const;
 
-export const uploadCommand = new Command("upload");
+// Leave options after "cleanup" (especially --dry-run) for the subcommand.
+export const uploadCommand = new Command("upload").enablePositionalOptions();
 
 uploadCommand
   .description(
@@ -176,7 +177,12 @@ uploadCommand
   )
   .option("--dry-run", "Print selected deletions without calling wrangler")
   .action(async (opts: CleanupOptions) => {
-    const bucket = opts.bucket || process.env.R2_BUCKET;
+    // Honor shared options supplied before "cleanup" as well.
+    const parent = uploadCommand.opts<UploadOptions>();
+    const bucket = opts.bucket || parent.bucket || process.env.R2_BUCKET;
+    const prefix = opts.prefix || parent.prefix || "";
+    const remote = opts.remote !== false && parent.remote !== false;
+    const dryRun = opts.dryRun || parent.dryRun;
     if (!bucket) {
       error(
         "Bucket not specified. Pass --bucket <name> or set R2_BUCKET in the environment."
@@ -184,7 +190,7 @@ uploadCommand
       process.exit(1);
     }
 
-    if (!opts.dryRun && opts.remote !== false) {
+    if (!dryRun && remote) {
       const missing = REQUIRED_ENV.filter((k) => !process.env[k]);
       if (missing.length > 0) {
         error(
@@ -206,14 +212,10 @@ uploadCommand
     const keep = parseKeepCount(opts.keep);
     log(
       `Listing R2 bucket ${chalk.cyan(bucket)}` +
-        (opts.prefix ? ` with prefix ${chalk.cyan(opts.prefix)}` : "") +
-        (opts.remote === false ? chalk.dim(" (local simulator)") : "")
+        (prefix ? ` with prefix ${chalk.cyan(prefix)}` : "") +
+        (remote ? "" : chalk.dim(" (local simulator)"))
     );
-    const objects = await listR2Objects({
-      bucket,
-      prefix: opts.prefix || "",
-      remote: opts.remote !== false,
-    });
+    const objects = await listR2Objects({ bucket, prefix, remote });
     const candidates = getCleanupCandidates(objects, keep);
     if (candidates.length === 0) {
       success(`No old Dao release artifacts found (keeping latest ${keep}).`);
@@ -233,7 +235,7 @@ uploadCommand
       return;
     }
 
-    if (opts.dryRun) {
+    if (dryRun) {
       for (const obj of selected) {
         console.log(chalk.dim(`[dry-run] delete r2://${bucket}/${obj.key}`));
       }
@@ -243,11 +245,7 @@ uploadCommand
 
     let failures = 0;
     for (const obj of selected) {
-      const ok = await deleteR2Object({
-        bucket,
-        key: obj.key,
-        remote: opts.remote !== false,
-      });
+      const ok = await deleteR2Object({ bucket, key: obj.key, remote });
       if (!ok) failures += 1;
     }
 
@@ -649,81 +647,55 @@ function isDeltaCandidate(candidate: CleanupCandidate): boolean {
   return candidate.key.endsWith(".delta");
 }
 
-export function getAssociatedCleanupIndexes(
+interface CleanupGroup {
+  version: string;
+  objects: CleanupCandidate[];
+}
+
+export function getCleanupGroups(
   candidates: CleanupCandidate[]
-): Map<number, number[]> {
+): CleanupGroup[] {
+  // Pair eligible Sparkle target builds with Mac releases in release order.
+  // Windows-only versions must not shift these pairs.
   const dmgVersions = Array.from(
     new Set(candidates.filter(isDmgCandidate).map((item) => item.version))
   ).sort(compareVersionsDesc);
   const deltaVersions = Array.from(
     new Set(candidates.filter(isDeltaCandidate).map((item) => item.version))
   ).sort(compareVersionsDesc);
-  const deltaVersionByDmgVersion = new Map<string, string>();
+  const dmgVersionByDeltaVersion = new Map<string, string>();
   for (
     let i = 0;
     i < Math.min(dmgVersions.length, deltaVersions.length);
     i += 1
   ) {
-    deltaVersionByDmgVersion.set(dmgVersions[i], deltaVersions[i]);
+    dmgVersionByDeltaVersion.set(deltaVersions[i], dmgVersions[i]);
   }
 
-  const indexByDeltaVersion = new Map<string, number[]>();
-  candidates.forEach((item, index) => {
-    if (!isDeltaCandidate(item)) return;
-    const indexes = indexByDeltaVersion.get(item.version) || [];
-    indexes.push(index);
-    indexByDeltaVersion.set(item.version, indexes);
-  });
-
-  const associations = new Map<number, number[]>();
-  candidates.forEach((item, index) => {
-    if (!isDmgCandidate(item)) return;
-    const deltaVersion = deltaVersionByDmgVersion.get(item.version);
-    if (!deltaVersion) return;
-    const deltaIndexes = indexByDeltaVersion.get(deltaVersion);
-    if (deltaIndexes && deltaIndexes.length > 0) {
-      associations.set(index, deltaIndexes);
+  const keys = new Set(candidates.map((item) => item.key));
+  const releases = new Map<string, CleanupGroup>();
+  const standalone: CleanupGroup[] = [];
+  for (const item of candidates) {
+    let version: string | undefined = item.version;
+    if (isDeltaCandidate(item)) {
+      version = dmgVersionByDeltaVersion.get(item.version);
+    } else if (!isDmgCandidate(item)) {
+      // Only include Windows metadata with its exact installer key.
+      const installerKey = item.key.replace(/\.(?:exe\.sha256|update\.json)$/, ".exe");
+      if (!keys.has(installerKey)) version = undefined;
     }
-  });
-
-  const indexByKey = new Map(candidates.map((item, index) => [item.key, index]));
-  candidates.forEach((item, index) => {
-    if (!item.key.endsWith(".exe")) return;
-    const companionIndexes = [
-      item.key + ".sha256",
-      item.key.replace(/\.exe$/, ".update.json"),
-    ].flatMap((key) => {
-      const companionIndex = indexByKey.get(key);
-      return companionIndex === undefined ? [] : [companionIndex];
-    });
-    if (companionIndexes.length > 0) associations.set(index, companionIndexes);
-  });
-  return associations;
-}
-
-function syncAssociatedObjects(
-  selected: Set<number>,
-  associations: Map<number, number[]>
-): void {
-  for (const companionIndexes of associations.values()) {
-    for (const companionIndex of companionIndexes) selected.delete(companionIndex);
+    if (!version) {
+      standalone.push({ version: item.version, objects: [item] });
+      continue;
+    }
+    const group = releases.get(version) ?? { version, objects: [] };
+    group.objects.push(item);
+    releases.set(version, group);
   }
-  for (const [artifactIndex, companionIndexes] of associations) {
-    if (!selected.has(artifactIndex)) continue;
-    for (const companionIndex of companionIndexes) selected.add(companionIndex);
-  }
-}
 
-export function getSelectableCleanupIndexes(
-  candidates: CleanupCandidate[]
-): number[] {
-  const associatedIndexes = getAssociatedCleanupIndexes(candidates);
-  const autoIndexes = new Set(
-    Array.from(associatedIndexes.values()).flat()
-  );
-  return candidates.flatMap((_item, index) =>
-    autoIndexes.has(index) ? [] : [index]
-  );
+  return Array.from(releases.values())
+    .sort((a, b) => compareVersionsDesc(b.version, a.version))
+    .concat(standalone);
 }
 
 function parseKeepCount(value: string | undefined): number {
@@ -799,6 +771,20 @@ export function formatCleanupConfirmation(
   );
 }
 
+function formatCleanupGroup({ version, objects }: CleanupGroup): string {
+  const { knownBytes, unknownSizeCount } = getCleanupSpaceEstimate(objects);
+  const size = unknownSizeCount === objects.length
+    ? "-"
+    : (unknownSizeCount ? "≥" : "") + formatBytes(knownBytes);
+  const platforms = [];
+  if (objects.some(isDmgCandidate)) platforms.push("macOS");
+  if (objects.some((item) => item.key.endsWith(".exe"))) platforms.push("Windows");
+  const details = objects.length === 1
+    ? objects[0].key
+    : `${platforms.join(" + ")} · ${objects.length} objects`;
+  return `${version.padEnd(8)} ${size.padStart(9)}  ${details}`;
+}
+
 async function selectCleanupCandidates(
   candidates: CleanupCandidate[],
   keep: number
@@ -815,8 +801,9 @@ async function selectCleanupCandidates(
   let cursor = 0;
   let scrollOffset = 0;
   const selected = new Set<number>();
-  const associatedIndexes = getAssociatedCleanupIndexes(candidates);
-  const selectableIndexes = getSelectableCleanupIndexes(candidates);
+  const groups = getCleanupGroups(candidates);
+  const selectedObjects = () =>
+    groups.flatMap((group, index) => selected.has(index) ? group.objects : []);
   const terminalRows = () => process.stdout.rows || 24;
   const visibleRows = () => Math.max(5, terminalRows() - 7);
   const updateScrollOffset = () => {
@@ -828,15 +815,13 @@ async function selectCleanupCandidates(
     }
   };
   const toggleSelection = (index: number) => {
-    const candidateIndex = selectableIndexes[index];
-    if (selected.has(candidateIndex)) {
-      selected.delete(candidateIndex);
+    if (selected.has(index)) {
+      selected.delete(index);
     } else {
-      selected.add(candidateIndex);
+      selected.add(index);
     }
   };
   const render = () => {
-    syncAssociatedObjects(selected, associatedIndexes);
     updateScrollOffset();
     process.stdout.write("\x1B[2J\x1B[H");
     console.log(chalk.blue("dao") + " R2 cleanup");
@@ -850,26 +835,16 @@ async function selectCleanupCandidates(
         "Up/Down move  Space select  a all  i invert  Enter confirm  q cancel\n"
       )
     );
-    const end = Math.min(scrollOffset + visibleRows(), selectableIndexes.length);
-    selectableIndexes
-      .slice(scrollOffset, end)
-      .forEach((candidateIndex, relativeIndex) => {
-        const index = scrollOffset + relativeIndex;
-        const item = candidates[candidateIndex];
-        const pointer = index === cursor ? chalk.cyan("›") : " ";
-        const mark = selected.has(candidateIndex) ? chalk.green("●") : "○";
-        console.log(
-          `${pointer} ${mark} ${item.version.padEnd(8)} ` +
-            `${formatBytes(item.size).padStart(9)}  ${item.key}`
-        );
-      });
+    const end = Math.min(scrollOffset + visibleRows(), groups.length);
+    for (let index = scrollOffset; index < end; index += 1) {
+      const pointer = index === cursor ? chalk.cyan("›") : " ";
+      const mark = selected.has(index) ? chalk.green("●") : "○";
+      console.log(`${pointer} ${mark} ${formatCleanupGroup(groups[index])}`);
+    }
     console.log(
       chalk.dim(
-        `\nShowing ${scrollOffset + 1}-${end}/${selectableIndexes.length}. ` +
-          formatCleanupSelectionStatus(
-            Array.from(selected).map((index) => candidates[index]),
-            candidates.length
-          )
+        `\nShowing ${scrollOffset + 1}-${end}/${groups.length}. ` +
+          formatCleanupSelectionStatus(selectedObjects(), candidates.length)
       )
     );
   };
@@ -878,13 +853,13 @@ async function selectCleanupCandidates(
   const result = await new Promise<CleanupCandidate[]>((resolve) => {
     const onKeypress = (_str: string, key: readline.Key) => {
       if (key.name === "down" || key.name === "j") {
-        cursor = Math.min(cursor + 1, selectableIndexes.length - 1);
+        cursor = Math.min(cursor + 1, groups.length - 1);
         render();
       } else if (key.name === "up" || key.name === "k") {
         cursor = Math.max(cursor - 1, 0);
         render();
       } else if (key.name === "pagedown") {
-        cursor = Math.min(cursor + visibleRows(), selectableIndexes.length - 1);
+        cursor = Math.min(cursor + visibleRows(), groups.length - 1);
         render();
       } else if (key.name === "pageup") {
         cursor = Math.max(cursor - visibleRows(), 0);
@@ -893,31 +868,20 @@ async function selectCleanupCandidates(
         cursor = 0;
         render();
       } else if (key.name === "end") {
-        cursor = selectableIndexes.length - 1;
+        cursor = groups.length - 1;
         render();
       } else if (key.name === "space") {
         toggleSelection(cursor);
         render();
       } else if (key.name === "a") {
-        selectableIndexes.forEach((index) => selected.add(index));
+        groups.forEach((_, index) => selected.add(index));
         render();
       } else if (key.name === "i") {
-        selectableIndexes.forEach((index) => {
-          if (selected.has(index)) {
-            selected.delete(index);
-          } else {
-            selected.add(index);
-          }
-        });
+        groups.forEach((_, index) => toggleSelection(index));
         render();
       } else if (key.name === "return" || key.name === "enter") {
-        syncAssociatedObjects(selected, associatedIndexes);
         cleanup();
-        resolve(
-          Array.from(selected)
-            .sort((a, b) => a - b)
-            .map((i) => candidates[i])
-        );
+        resolve(selectedObjects());
       } else if (key.name === "q" || (key.ctrl && key.name === "c")) {
         cleanup();
         resolve([]);
