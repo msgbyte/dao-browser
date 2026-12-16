@@ -339,8 +339,10 @@ for measured overhead and the unvalidated 5 MiB memory target.
   available.
 - **Active-tab auto-scroll** — Expands a collapsed folder when one of its tabs
   becomes active, then smoothly keeps the active tab inside the tab-list
-  viewport. Switching to a pinned tab, including after closing the active tab,
-  scrolls the ordinary tab list back to the top and replaces any pending scroll.
+  viewport. After a window is restored, closing the active tab keeps the
+  newly selected tab in view even if it still needs to load. Switching to a
+  pinned tab, including after closing the active tab, scrolls the ordinary
+  tab list back to the top and replaces any pending scroll.
 - **dao_favorites_view.ts** — Pinned site icon row
 - **dao_pinned_tabs_grid.ts** + **DaoPinnedTabModel** — Persistent Pin grid
   with stable logical backing identities across navigation, discard/WebContents
