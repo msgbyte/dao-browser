@@ -421,13 +421,14 @@ export class DaoSidebarApp extends CrLitElement {
 
     this.addSidebarListener_('tabUpdated', (...args: unknown[]) => {
       const updated = args[0] as TabData;
-      // Update in pinned or unpinned list
+      // A restored tab can start loading before the previous tab's removal
+      // arrives. Only sidebarStateChanged can switch selection atomically.
+      const update = (tab: TabData) => tab.tabId === updated.tabId ?
+          {...updated, isActive: tab.isActive} : tab;
       if (updated.isPinned) {
-        this.pinnedTabs_ = this.pinnedTabs_.map(
-            t => t.tabId === updated.tabId ? updated : t);
+        this.pinnedTabs_ = this.pinnedTabs_.map(update);
       } else {
-        this.unpinnedTabs_ = this.unpinnedTabs_.map(
-            t => t.tabId === updated.tabId ? updated : t);
+        this.unpinnedTabs_ = this.unpinnedTabs_.map(update);
       }
     });
 
@@ -439,8 +440,13 @@ export class DaoSidebarApp extends CrLitElement {
         'sidebarPointerExited', () => this.clearPointerState_());
 
     this.addSidebarListener_('folderTabsClosed', (...args: unknown[]) => {
+      const closedIds = args[0] as string[];
+      // Remove the rows with their folder references. Otherwise the list
+      // appends the unmatched active tab and scrolls to it before the refresh.
+      this.unpinnedTabs_ = this.unpinnedTabs_.filter(
+          tab => !closedIds.includes(tab.tabId));
       if (!this.foldersLoaded_) return;
-      this.folderModel_.forgetTabs(args[0] as string[]);
+      this.folderModel_.forgetTabs(closedIds);
       // Classification skips closed tabs and can still group the survivors.
       this.saveFolders_(false);
     });
