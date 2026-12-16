@@ -1188,6 +1188,9 @@
       <message name="IDS_DAO_LOCAL_AGENT_HELP_LITE_EXAMPLE" desc="Local agent skill usage guide: lite example.">
         Codex: $dao-lite Research and compare laptops in the background. Claude Code: /dao-lite Research and compare laptops in the background.
       </message>
+      <message name="IDS_DAO_LITE_TASKS_CREATED" desc="Count of Dao Lite tasks created in this profile since the last usage reset.">
+        Dao Lite tasks created
+      </message>
       <message name="IDS_DAO_MCP_YOLO_MODE_LABEL" desc="Label for automatic local agent browser access approval.">
         YOLO mode
       </message>

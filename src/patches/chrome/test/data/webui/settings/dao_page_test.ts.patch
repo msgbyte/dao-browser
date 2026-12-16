@@ -3,7 +3,7 @@ new file mode 100644
 index 0000000000..0000000001
 --- /dev/null
 +++ b/chrome/test/data/webui/settings/dao_page_test.ts
-@@ -0,0 +1,935 @@
+@@ -0,0 +1,942 @@
 +// Copyright 2026 Dao Browser Authors. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -417,6 +417,7 @@ index 0000000000..0000000001
 +      canStop: false,
 +      usageStats: {
 +        totalCalls: 3,
++        liteTasksCreated: 5,
 +        toolCalls: {
 +          get_page_info: 1,
 +          click: 2,
@@ -429,6 +430,10 @@ index 0000000000..0000000001
 +        localAgentPage.shadowRoot!.querySelector<HTMLElement>('#daoMcpUsageTotal');
 +    assertTrue(!!total);
 +    assertTrue(total.textContent.includes('3'));
++    const tasks = localAgentPage.shadowRoot!.querySelector<HTMLElement>(
++        '#daoLiteTasksCreated');
++    assertTrue(!!tasks);
++    assertTrue(tasks.textContent.includes('5'));
 +    const rows = localAgentPage.shadowRoot!.querySelectorAll<HTMLElement>(
 +        '.dao-mcp-usage-row');
 +    assertEquals(2, rows.length);
@@ -440,6 +445,8 @@ index 0000000000..0000000001
 +    localAgentPage.shadowRoot!
 +        .querySelector<HTMLElement>('#daoMcpResetUsage')!.click();
 +    await mcpBrowserProxy.whenCalled('resetDaoMcpUsageStats');
++    sendMcpStatus({enabled: true, state: 'ready', canStop: false});
++    assertTrue(tasks.textContent.includes('0'));
 +  });
 +
 +  test('localAgentSectionListsSkillsWithTheirStatus', async function() {

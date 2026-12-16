@@ -4,6 +4,8 @@
 
 ### [Unreleased] Unreleased
 
+- In Settings > Local agent collaboration, you can see how many Dao Lite tasks you've created in this profile and reset the count with your tool usage.
+
 ### [1.0.151] - 2026-12-14
 
 - Dao can refine your Home page through several edits, check for layout problems, and publish the finished version in one go. If Dao needs a screenshot, you can review the exact image before sharing it with your AI model.

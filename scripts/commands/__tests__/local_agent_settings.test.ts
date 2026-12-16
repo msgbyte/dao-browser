@@ -95,6 +95,28 @@ function createSettingsController(
   return new Controller();
 }
 
+describe('local agent usage', () => {
+  it('keeps created tasks separate from tool calls and handles older stats', () => {
+    const page = createPage();
+    const status = {enabled: false, state: 'disabled', canStop: false};
+    const usageStats = {totalCalls: 2, toolCalls: {run_browser_script: 2}};
+    page.updateDaoMcpStatus_({...status, usageStats});
+    expect(page.daoLiteTasksCreated_).toBe(0);
+
+    page.updateDaoMcpStatus_({
+      ...status, usageStats: {...usageStats, liteTasksCreated: 3},
+    });
+    expect(page.daoLiteTasksCreated_).toBe(3);
+    expect(page.daoMcpUsageTotal_).toBe(2);
+    expect(page.daoMcpUsageTools_).toEqual([{name: 'run_browser_script', count: 2}]);
+    expect(page.hasDaoMcpUsage_(0, 3)).toBe(true);
+
+    page.updateDaoMcpStatus_(status);
+    expect(page.daoLiteTasksCreated_).toBe(0);
+    expect(page.hasDaoMcpUsage_(0, 0)).toBe(false);
+  });
+});
+
 describe('local agent YOLO mode', () => {
   it.each([[false, false], [true, false], [false, true], [true, true]])(
       'keeps Dao Lite=%s and browser pages=%s independent', (space, pageAccess) => {

@@ -22,6 +22,7 @@
 #include "base/values.h"
 #include "build/build_config.h"
 #include "chrome/browser/browser_process.h"
+#include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/common/chrome_paths.h"
@@ -208,6 +209,7 @@ TEST_F(DaoMcpSettingsHandlerTest, ReportsAllStatesAndOnlyExposesActiveClient) {
   const base::DictValue* usage = disabled.FindDict("usageStats");
   ASSERT_TRUE(usage);
   EXPECT_EQ(0.0, usage->FindDouble("totalCalls").value_or(-1.0));
+  EXPECT_EQ(0.0, usage->FindDouble("liteTasksCreated").value_or(-1.0));
 
   web_ui()->ClearTrackedCalls();
   service()->SetEnabled(true);
@@ -698,6 +700,31 @@ IN_PROC_BROWSER_TEST_F(DaoMcpSettingsPageBrowserTest,
           !page.shadowRoot.querySelector('#daoMcpCopyConfig') &&
           !page.shadowRoot.querySelector('#daoMcpQuickSetup') &&
           !page.shadowRoot.querySelector('.dao-mcp-stop-control'));
+    })()
+  )JS"));
+
+  // A script can create a task after its original tool call was reset.
+  RecordDaoLiteTaskCreated(browser()->GetProfile()->GetPrefs());
+  EXPECT_EQ(true, content::EvalJs(contents, R"JS(
+    (async () => {
+      const root = window.daoMcpPageForTest.shadowRoot;
+      const count = root.querySelector('#daoLiteTasksCreated');
+      const reset = root.querySelector('#daoMcpResetUsage');
+      const deadline = performance.now() + 5000;
+      while (performance.now() < deadline) {
+        if (!reset.disabled && count.textContent.trim().endsWith('1')) {
+          reset.click();
+          break;
+        }
+        await new Promise(resolve => setTimeout(resolve, 25));
+      }
+      while (performance.now() < deadline) {
+        if (reset.disabled && count.textContent.trim().endsWith('0')) {
+          return true;
+        }
+        await new Promise(resolve => setTimeout(resolve, 25));
+      }
+      return false;
     })()
   )JS"));
 

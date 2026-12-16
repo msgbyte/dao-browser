@@ -3,7 +3,7 @@ new file mode 100644
 index 0000000000..0000000001
 --- /dev/null
 +++ b/chrome/browser/resources/settings/dao_page/dao_local_agent_page.ts
-@@ -0,0 +1,538 @@
+@@ -0,0 +1,550 @@
 +// Copyright 2026 Dao Browser Authors. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -33,6 +33,7 @@ index 0000000000..0000000001
 +
 +export interface DaoMcpUsageStats {
 +  totalCalls: number;
++  liteTasksCreated: number;
 +  toolCalls: Record<string, number>;
 +  lastReset: number;
 +}
@@ -252,6 +253,11 @@ index 0000000000..0000000001
 +        value: 0,
 +      },
 +
++      daoLiteTasksCreated_: {
++        type: Number,
++        value: 0,
++      },
++
 +      daoMcpUsageTools_: {
 +        type: Array,
 +        value: () => [],
@@ -281,6 +287,7 @@ index 0000000000..0000000001
 +  declare private daoMcpSetupCopied_: boolean;
 +  declare private daoMcpGenericSetup_: boolean;
 +  declare private daoMcpUsageTotal_: number;
++  declare private daoLiteTasksCreated_: number;
 +  declare private daoMcpUsageTools_: Array<{name: string, count: number}>;
 +  private daoMcpSetupContentRequest_ = 0;
 +  private daoMcpCopyRequest_ = 0;
@@ -479,6 +486,10 @@ index 0000000000..0000000001
 +        canCreateTabs ? 'daoMcpCreateAllowed' : 'daoMcpPageOnly');
 +  }
 +
++  private hasDaoMcpUsage_(calls: number, tasks: number): boolean {
++    return calls > 0 || tasks > 0;
++  }
++
 +  private onDaoMcpResetUsage_() {
 +    this.daoMcpBrowserProxy_.resetDaoMcpUsageStats();
 +  }
@@ -512,6 +523,7 @@ index 0000000000..0000000001
 +    this.daoMcpStatusText_ =
 +        loadTimeData.getString(statusStringKeys[status.state]);
 +    this.daoMcpUsageTotal_ = status.usageStats?.totalCalls ?? 0;
++    this.daoLiteTasksCreated_ = status.usageStats?.liteTasksCreated ?? 0;
 +    this.daoMcpUsageTools_ =
 +        Object.entries(status.usageStats?.toolCalls ?? {})
 +            .map(([name, count]) => ({name, count}))

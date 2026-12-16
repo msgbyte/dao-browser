@@ -55,7 +55,7 @@ index 01763a850c07..99507484c2f4 100644
  
    std::u16string license = l10n_util::GetStringFUTF16(
        IDS_VERSION_UI_LICENSE, chrome::kChromiumProjectURL,
-@@ -4525,6 +4535,353 @@ void AddExtensionsStrings(content::WebUIDataSource* html_source) {
+@@ -4525,6 +4535,354 @@ void AddExtensionsStrings(content::WebUIDataSource* html_source) {
                                    IDS_SETTINGS_EXTENSIONS_CHECKBOX_LABEL);
  }
  
@@ -343,6 +343,7 @@ index 01763a850c07..99507484c2f4 100644
 +       IDS_SETTINGS_DAO_MCP_CONFIGURATION_COPIED},
 +      {"daoMcpUsageTitle", IDS_SETTINGS_DAO_MCP_USAGE_TITLE},
 +      {"daoMcpUsageTotal", IDS_SETTINGS_DAO_MCP_USAGE_TOTAL},
++      {"daoLiteTasksCreated", IDS_DAO_LITE_TASKS_CREATED},
 +      {"daoMcpUsageNoCalls", IDS_SETTINGS_DAO_MCP_USAGE_NO_CALLS},
 +      {"daoMcpUsageReset", IDS_SETTINGS_DAO_MCP_USAGE_RESET},
 +      {"littleDaoEnabledLabel", IDS_SETTINGS_LITTLE_DAO_ENABLED_LABEL},
@@ -409,7 +410,7 @@ index 01763a850c07..99507484c2f4 100644
  void AddSecurityKeysStrings(content::WebUIDataSource* html_source) {
    static constexpr webui::LocalizedString kSecurityKeysStrings[] = {
        {"securityBundleResetToDefaultsButtonLabel",
-@@ -4683,6 +5040,7 @@ void AddLocalizedStrings(content::WebUIDataSource* html_source,
+@@ -4683,6 +5041,7 @@ void AddLocalizedStrings(content::WebUIDataSource* html_source,
    AddClearBrowsingDataStrings(html_source, profile);
    AddCommonStrings(html_source, profile);
    AddDownloadsStrings(html_source);

@@ -3,7 +3,7 @@ new file mode 100644
 index 0000000000..0000000001
 --- /dev/null
 +++ b/chrome/browser/resources/settings/dao_page/dao_local_agent_page.html
-@@ -0,0 +1,434 @@
+@@ -0,0 +1,437 @@
 +<style include="settings-shared">
 +  .dao-mcp-page {
 +    margin-top: 12px;
@@ -359,9 +359,12 @@ index 0000000000..0000000001
 +            <div id="daoMcpUsageTotal" class="dao-mcp-usage-total">
 +              $i18n{daoMcpUsageTotal}: [[daoMcpUsageTotal_]]
 +            </div>
++            <div id="daoLiteTasksCreated" class="dao-mcp-usage-total">
++              $i18n{daoLiteTasksCreated}: [[daoLiteTasksCreated_]]
++            </div>
 +          </div>
 +          <cr-button id="daoMcpResetUsage"
-+              disabled="[[!daoMcpUsageTotal_]]"
++              disabled="[[!hasDaoMcpUsage_(daoMcpUsageTotal_, daoLiteTasksCreated_)]]"
 +              on-click="onDaoMcpResetUsage_">
 +            $i18n{daoMcpUsageReset}
 +          </cr-button>
