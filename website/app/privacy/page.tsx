@@ -23,7 +23,7 @@ export default function PrivacyPage() {
           <p className={styles.eyebrow}>Dao Browser</p>
           <h1>Privacy Policy</h1>
           <p className={styles.dates}>
-            Draft updated <time dateTime="2026-09-20">September 20, 2026</time>
+            Draft updated <time dateTime="2026-12-16">December 16, 2026</time>
             <br />
             Effective date: pending finalization
           </p>
@@ -239,12 +239,19 @@ export default function PrivacyPage() {
               including the IP address needed to establish a connection.
             </p>
             <p>
-              Desktop Dao automatically sends a browser-open event and Agent
-              message-send events to Tianji. The message event includes text
-              length and attachment count. These Dao event payloads do not
-              include message text, attachment contents, or browsing URLs. That
-              limitation does not make the network request anonymous or apply to
-              the separate model requests described in section 4.
+              Desktop Dao automatically sends events to Tianji when you send an
+              Agent message or create a Dao Lite task. On macOS, Dao also sends
+              an event when you open the browser. The message event includes text
+              length and attachment count. The Dao Lite event includes only the
+              application identifier and event name. Resetting tool usage clears
+              the local task count for that profile and leaves events already
+              sent to Tianji unchanged.
+            </p>
+            <p>
+              These events exclude task names, task contents, message text,
+              attachment contents, and browsing URLs. That limitation does not
+              make the network request anonymous or apply to the separate model
+              requests described in section 4.
             </p>
             <p>
               Desktop Dao currently has no in-app analytics switch. Blocking

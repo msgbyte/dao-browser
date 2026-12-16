@@ -270,6 +270,7 @@ dao_browser_ui_deps = [
   "//dao/browser/pip:window_event_monitor",
   "//dao/browser/qrcode:qr_decoder",
   "//dao/browser/strings:dao_strings",
+  "//dao/browser/telemetry:dao_telemetry",
   "//dao/browser/ui/webui/resources/agent:resources",
   "//dao/browser/ui/webui/resources/home:resources",
   "//dao/browser/ui/webui/resources/sidebar:resources",
@@ -335,6 +336,7 @@ dao_browser_ui_test_deps = [
   "//dao/browser/local_ipc:test_support",
   "//dao/browser/mcp:browser_mcp",
   "//dao/browser/updater:dao_updater",
+  "//services/network:test_support",
   "//ui/base/clipboard:clipboard_test_support",
   "//ui/resources:ui_test_pak_data",
 ]

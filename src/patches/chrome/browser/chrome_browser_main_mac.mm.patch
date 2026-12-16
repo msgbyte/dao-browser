@@ -11,7 +11,7 @@ index b269f1610a55d..949633d454c21 100644
  #include "components/metrics/metrics_service.h"
  #include "components/version_info/channel.h"
  #include "content/public/common/main_function_params.h"
-@@ -179,6 +181,16 @@
+@@ -179,6 +181,15 @@
  void ChromeBrowserMainPartsMac::PostProfileInit(Profile* profile,
                                                  bool is_initial_profile) {
    ChromeBrowserMainPartsPosix::PostProfileInit(profile, is_initial_profile);
@@ -22,8 +22,7 @@ index b269f1610a55d..949633d454c21 100644
 +  if (is_initial_profile) {
 +    dao::DaoUpdaterService::GetInstance()->Init();
 +
-+    dao::DaoTelemetryService::GetInstance()->SetProfile(profile);
-+    dao::DaoTelemetryService::GetInstance()->ReportBrowserOpenedOnce();
++    dao::DaoTelemetryService::GetInstance()->ReportBrowserOpenedOnce(profile);
 +  }
  }
  

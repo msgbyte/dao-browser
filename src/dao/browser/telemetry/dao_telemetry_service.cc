@@ -9,7 +9,6 @@
 #include "base/functional/bind.h"
 #include "base/json/json_writer.h"
 #include "base/logging.h"
-#include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
 #include "base/no_destructor.h"
 #include "base/values.h"
@@ -43,19 +42,18 @@ class DaoTelemetryService::Impl {
   Impl(const Impl&) = delete;
   Impl& operator=(const Impl&) = delete;
 
-  void SetProfile(Profile* profile) { profile_ = profile; }
-
-  void ReportBrowserOpenedOnce() {
+  void ReportBrowserOpenedOnce(Profile* profile) {
     if (browser_opened_reported_) {
       return;
     }
     browser_opened_reported_ = true;
-    ReportEvent("open", base::DictValue());
+    ReportEvent(profile, "open", base::DictValue());
   }
 
-  void ReportEvent(const std::string& event_name,
+  void ReportEvent(Profile* profile,
+                   const std::string& event_name,
                    base::DictValue event_data) {
-    if (!profile_) {
+    if (!profile) {
       return;
     }
 
@@ -84,17 +82,16 @@ class DaoTelemetryService::Impl {
           semantics {
             sender: "Dao Browser Telemetry"
             description:
-              "Reports anonymous application events (browser opened, "
-              "agent message sent, etc.) to the Tianji application "
+              "Reports browser opens and Dao Lite task creation to the Tianji "
               "tracking endpoint so the Dao Browser team can understand "
               "aggregate feature usage."
             trigger:
-              "Browser startup, or specific user-initiated actions like "
-              "sending a message to the agent."
+              "Browser startup or successful creation of a Dao Lite task "
+              "by an authorized local agent."
             data:
-              "An application identifier, an event name (e.g. 'open'), "
-              "and optionally a small dict of event metadata. No URLs, "
-              "no page content, no user credentials, no PII."
+              "An application identifier, an event name and an empty data "
+              "dictionary. No task names, URLs, page contents, client "
+              "identifiers or credentials."
             destination: WEBSITE
           }
           policy {
@@ -116,7 +113,7 @@ class DaoTelemetryService::Impl {
     inflight_[loader_ptr] = std::move(loader);
 
     scoped_refptr<network::SharedURLLoaderFactory> factory =
-        profile_->GetDefaultStoragePartition()
+        profile->GetDefaultStoragePartition()
             ->GetURLLoaderFactoryForBrowserProcess();
 
     loader_ptr->DownloadToString(
@@ -132,7 +129,6 @@ class DaoTelemetryService::Impl {
     inflight_.erase(loader_ptr);
   }
 
-  raw_ptr<Profile> profile_ = nullptr;
   bool browser_opened_reported_ = false;
   std::map<network::SimpleURLLoader*, std::unique_ptr<network::SimpleURLLoader>>
       inflight_;
@@ -148,17 +144,14 @@ DaoTelemetryService* DaoTelemetryService::GetInstance() {
 DaoTelemetryService::DaoTelemetryService() : impl_(std::make_unique<Impl>()) {}
 DaoTelemetryService::~DaoTelemetryService() = default;
 
-void DaoTelemetryService::SetProfile(Profile* profile) {
-  impl_->SetProfile(profile);
+void DaoTelemetryService::ReportBrowserOpenedOnce(Profile* profile) {
+  impl_->ReportBrowserOpenedOnce(profile);
 }
 
-void DaoTelemetryService::ReportBrowserOpenedOnce() {
-  impl_->ReportBrowserOpenedOnce();
-}
-
-void DaoTelemetryService::ReportEvent(const std::string& event_name,
+void DaoTelemetryService::ReportEvent(Profile* profile,
+                                      const std::string& event_name,
                                       base::DictValue event_data) {
-  impl_->ReportEvent(event_name, std::move(event_data));
+  impl_->ReportEvent(profile, event_name, std::move(event_data));
 }
 
 }  // namespace dao

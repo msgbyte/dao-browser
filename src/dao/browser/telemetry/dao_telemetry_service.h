@@ -35,17 +35,14 @@ class DaoTelemetryService {
   DaoTelemetryService(const DaoTelemetryService&) = delete;
   DaoTelemetryService& operator=(const DaoTelemetryService&) = delete;
 
-  // Records the URLLoaderFactory source. Safe to call multiple times; the most
-  // recent profile wins. Without this, ReportEvent silently drops the event.
-  void SetProfile(Profile* profile);
-
   // Fires the canonical "browser opened" event once per process. Subsequent
   // calls are no-ops.
-  void ReportBrowserOpenedOnce();
+  void ReportBrowserOpenedOnce(Profile* profile);
 
-  // Fires an arbitrary application event. `event_data` is forwarded as the
-  // payload.data dict. No-op if SetProfile has not been called.
-  void ReportEvent(const std::string& event_name, base::DictValue event_data);
+  // Uses the calling profile's network context without retaining the profile.
+  void ReportEvent(Profile* profile,
+                   const std::string& event_name,
+                   base::DictValue event_data);
 
  private:
   friend class base::NoDestructor<DaoTelemetryService>;

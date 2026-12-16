@@ -3,6 +3,7 @@
 // found in the LICENSE file.
 
 #include <algorithm>
+#include <atomic>
 #include <optional>
 #include <string>
 #include <utility>
@@ -17,6 +18,7 @@
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_util.h"
 #include "base/task/sequenced_task_runner.h"
+#include "base/test/bind.h"
 #include "base/test/run_until.h"
 #include "base/test/test_future.h"
 #include "base/test/values_test_util.h"
@@ -51,6 +53,7 @@
 #include "content/public/browser/web_contents.h"
 #include "content/public/test/browser_test.h"
 #include "content/public/test/browser_test_utils.h"
+#include "content/public/test/url_loader_interceptor.h"
 #include "dao/browser/agent/dao_agent_lock_tab_helper.h"
 #include "dao/browser/agent_space/dao_agent_space.h"
 #include "dao/browser/agent_space/dao_agent_space_service.h"
@@ -62,6 +65,7 @@
 #include "dao/browser/ui/views/dao_command_bar_view.h"
 #include "dao/browser/ui/views/dao_tab_identity.h"
 #include "net/dns/mock_host_resolver.h"
+#include "services/network/test/test_utils.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "ui/base/base_window.h"
 #include "ui/events/event.h"
@@ -1047,6 +1051,30 @@ IN_PROC_BROWSER_TEST_F(DaoAgentSpaceBrowserTest,
 
 IN_PROC_BROWSER_TEST_F(DaoAgentSpaceBrowserTest,
                        CountsOnlySuccessfulDaoLiteCreations) {
+  std::atomic<int> events{0};
+  content::URLLoaderInterceptor interceptor(base::BindLambdaForTesting(
+      [&](content::URLLoaderInterceptor::RequestParams* params) {
+        const auto& request = params->url_request;
+        if (request.url != GURL("https://app.tianji.dev/api/application/send")) {
+          return false;
+        }
+        EXPECT_EQ("POST", request.method);
+        EXPECT_EQ(network::mojom::CredentialsMode::kOmit,
+                  request.credentials_mode);
+        auto body = base::test::ParseJsonDict(network::GetUploadData(request));
+        EXPECT_TRUE(body.RemoveByDottedPath("payload.application"));
+        EXPECT_EQ(base::test::ParseJsonDict(R"({
+                    "type": "event",
+                    "payload": {"name": "dao_lite_task_created", "data": {}}
+                  })"),
+                  body);
+        ++events;
+        // A failed delivery must not affect creation or local counters.
+        content::URLLoaderInterceptor::WriteResponse(
+            "HTTP/1.1 503 Service Unavailable\n\n", "", params->client.get());
+        return true;
+      }));
+
   auto* profile_prefs = browser()->GetProfile()->GetPrefs();
   profile_prefs->SetDict(prefs::kDaoMcpUsageStats, base::test::ParseJsonDict(R"({
     "totalCalls": 7, "toolCalls": {"create_space": 7}, "lastReset": 1234
@@ -1061,6 +1089,7 @@ IN_PROC_BROWSER_TEST_F(DaoAgentSpaceBrowserTest,
   EXPECT_FALSE(Call("create_space", base::DictValue().Set("name", " "),
                     DaoToolClient::kMcp).ok);
   EXPECT_EQ(0, tasks_created());
+  EXPECT_EQ(0, events.load());
 
   ASSERT_TRUE(Call("create_space", base::DictValue().Set("name", "Direct"),
                    DaoToolClient::kMcp).ok);
@@ -1073,6 +1102,8 @@ IN_PROC_BROWSER_TEST_F(DaoAgentSpaceBrowserTest,
   )JS"), DaoToolClient::kMcp);
   ASSERT_TRUE(script.ok) << script.data.DebugString();
   EXPECT_EQ(3, tasks_created());
+  ASSERT_TRUE(base::test::RunUntil([&] { return events.load() >= 3; }));
+  EXPECT_EQ(3, events.load());
 
   // These calls went straight to the space service, bypassing MCP dispatch.
   const auto usage = BuildDaoMcpUsageStats(profile_prefs);

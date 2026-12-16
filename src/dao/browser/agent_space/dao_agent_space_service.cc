@@ -54,6 +54,7 @@
 #include "dao/browser/dao_pref_names.h"
 #include "dao/browser/mcp/dao_mcp_service.h"
 #include "dao/browser/strings/grit/dao_strings.h"
+#include "dao/browser/telemetry/dao_telemetry_service.h"
 #include "dao/browser/ui/views/dao_tab_identity.h"
 #include "dao/browser/ui/views/dao_toast_view.h"
 #include "dao/browser/ui/webui/dao_folder_storage.h"
@@ -1045,6 +1046,8 @@ void DaoAgentSpaceService::CreateSpace(const DaoAgentSpaceClient& client,
             if (space->client() == DaoToolClient::kMcp) {
               Profile* profile = service->profile_.get();
               RecordDaoLiteTaskCreated(profile->GetPrefs());
+              DaoTelemetryService::GetInstance()->ReportEvent(
+                  profile, "dao_lite_task_created", base::DictValue());
             }
             std::move(callback).Run(SuccessResult(std::move(result)));
           },
