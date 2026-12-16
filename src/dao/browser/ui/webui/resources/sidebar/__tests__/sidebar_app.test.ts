@@ -7,6 +7,7 @@ import {readFileSync} from 'node:fs';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 
 import type {AgentSpaceData, AgentSpacesState} from '../dao_agent_spaces.js';
+import type {DaoTabList} from '../dao_tab_list.js';
 import {
   SIDEBAR_POINTER_EXITED_EVENT,
 } from '../sidebar_bridge.js';
@@ -523,6 +524,46 @@ describe('dao-sidebar-app', () => {
     expect(el.autoScrollTabId_).toBe('tab-a');
     expect(el.autoScrollToken_).toBe(1);
   });
+
+  it.each([true, false])(
+      'never renders a closing tab as the last scroll target (early update: %s)',
+      async earlyUpdate => {
+        const {el} = await loadApp();
+        const app = el as SidebarAppInternals;
+        installFolderModel(app);
+        app.initialStateReceived_ = true;
+        const fire = (window as unknown as {
+          cr: {webUIListenerCallback: (event: string, value: unknown) => void};
+        }).cr.webUIListenerCallback;
+        const rows = async (selector = 'dao-tab-item') => {
+          await el.updateComplete;
+          const list = el.shadowRoot!.querySelector<DaoTabList>('dao-tab-list')!;
+          await list.updateComplete;
+          return Array.from(list.shadowRoot!.querySelectorAll<HTMLElement>(
+              selector), row => row.dataset['tabId']);
+        };
+        const closing = tab({tabId: 'closing', isActive: true});
+        const next = tab({tabId: 'next', index: 1, isSessionRestored: true});
+        const last = tab({tabId: 'last', index: 2});
+        fireSidebarStateChanged(sidebarState({
+          unpinnedTabs: [closing, next, last],
+        }));
+        expect(await rows('[active]')).toEqual(['closing']);
+
+        // A restored neighbor can start loading before the close notification.
+        const selected = {...next, index: 0, isActive: true};
+        if (earlyUpdate) {
+          fire('tabUpdated', selected);
+          expect(await rows('[active]')).toEqual(['closing']);
+        }
+        fire('folderTabsClosed', ['closing']);
+        expect(await rows()).toEqual(['next', 'last']);
+
+        fireSidebarStateChanged(sidebarState({
+          unpinnedTabs: [selected, {...last, index: 1}],
+        }));
+        expect(await rows('[active]')).toEqual(['next']);
+      });
 
   it.each([true, false])(
       'returns to the top only when closing selects a pinned tab (pinned: %s)',
