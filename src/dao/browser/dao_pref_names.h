@@ -33,7 +33,7 @@ inline constexpr char kDaoMcpPageYoloModeEnabled[] =
 inline constexpr char kDaoMcpSpaceYoloModeEnabled[] =
     "dao.mcp_space_yolo_mode_enabled";
 
-// Profile-scoped MCP tool execution counters, kept separate from Dao Agent.
+// Profile-scoped MCP tool calls and Dao Lite tasks, separate from Dao Agent.
 inline constexpr char kDaoMcpUsageStats[] = "dao.mcp_usage_stats";
 
 // Global local-state list of client names (as reported by local agents) the

@@ -91,6 +91,7 @@ constexpr base::TimeDelta kLeaseRetryDelay = base::Milliseconds(50);
 #endif
 constexpr char kUsageTotalCalls[] = "totalCalls";
 constexpr char kUsageToolCalls[] = "toolCalls";
+constexpr char kUsageLiteTasksCreated[] = "liteTasksCreated";
 constexpr char kUsageLastReset[] = "lastReset";
 
 std::optional<double> ReadNonNegativeNumber(const base::Value* value) {
@@ -108,6 +109,7 @@ base::DictValue NewMcpUsageStats(base::Time last_reset) {
   base::DictValue stats;
   stats.Set(kUsageTotalCalls, 0.0);
   stats.Set(kUsageToolCalls, base::DictValue());
+  stats.Set(kUsageLiteTasksCreated, 0.0);
   stats.Set(kUsageLastReset,
             static_cast<double>(last_reset.InMillisecondsSinceUnixEpoch()));
   return stats;
@@ -351,8 +353,23 @@ base::DictValue BuildDaoMcpUsageStats(PrefService* prefs) {
   }
   normalized.Set(kUsageTotalCalls, *total);
   normalized.Set(kUsageToolCalls, std::move(normalized_tools));
+  // Older profiles only have call counts, which cannot identify successful
+  // creations or tasks started inside scripts.
+  normalized.Set(kUsageLiteTasksCreated,
+                 ReadNonNegativeNumber(stored.Find(kUsageLiteTasksCreated))
+                     .value_or(0.0));
   normalized.Set(kUsageLastReset, *last_reset);
   return normalized;
+}
+
+void RecordDaoLiteTaskCreated(PrefService* prefs) {
+  if (!prefs) {
+    return;
+  }
+  base::DictValue stats = BuildDaoMcpUsageStats(prefs);
+  stats.Set(kUsageLiteTasksCreated,
+            *stats.FindDouble(kUsageLiteTasksCreated) + 1.0);
+  prefs->SetDict(prefs::kDaoMcpUsageStats, std::move(stats));
 }
 
 void ResetDaoMcpUsageStats(PrefService* prefs, base::Time last_reset) {

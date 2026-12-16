@@ -52,6 +52,7 @@
 #include "dao/browser/automation/dao_browser_tool_executor.h"
 #include "dao/browser/automation/dao_tool_schema_validator.h"
 #include "dao/browser/dao_pref_names.h"
+#include "dao/browser/mcp/dao_mcp_service.h"
 #include "dao/browser/strings/grit/dao_strings.h"
 #include "dao/browser/ui/views/dao_tab_identity.h"
 #include "dao/browser/ui/views/dao_toast_view.h"
@@ -1040,6 +1041,11 @@ void DaoAgentSpaceService::CreateSpace(const DaoAgentSpaceClient& client,
                      "request_user_help for sign-ins, codes, payments or "
                      "irreversible steps, and call finish_space when "
                      "done."}));
+            // Direct calls and script subcalls share this success path.
+            if (space->client() == DaoToolClient::kMcp) {
+              Profile* profile = service->profile_.get();
+              RecordDaoLiteTaskCreated(profile->GetPrefs());
+            }
             std::move(callback).Run(SuccessResult(std::move(result)));
           },
           weak_factory_.GetWeakPtr(), id, url.spec(), uses_logins,

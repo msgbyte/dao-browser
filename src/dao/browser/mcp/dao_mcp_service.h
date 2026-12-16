@@ -149,6 +149,7 @@ std::string BuildDaoMcpConfigurationForBundle(
     const base::FilePath& bundle_path);
 #endif
 base::DictValue BuildDaoMcpUsageStats(PrefService* prefs);
+void RecordDaoLiteTaskCreated(PrefService* prefs);
 void ResetDaoMcpUsageStats(PrefService* prefs, base::Time last_reset);
 
 class DaoMcpService {

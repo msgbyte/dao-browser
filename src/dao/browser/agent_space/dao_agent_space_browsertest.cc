@@ -19,6 +19,7 @@
 #include "base/task/sequenced_task_runner.h"
 #include "base/test/run_until.h"
 #include "base/test/test_future.h"
+#include "base/test/values_test_util.h"
 #include "base/values.h"
 #include "build/build_config.h"
 #include "chrome/browser/browser_process.h"
@@ -56,6 +57,7 @@
 #include "dao/browser/agent_space/dao_hidden_browser.h"
 #include "dao/browser/automation/dao_browser_tool_types.h"
 #include "dao/browser/dao_pref_names.h"
+#include "dao/browser/mcp/dao_mcp_service.h"
 #include "dao/browser/ui/views/dao_agent_cursor_view.h"
 #include "dao/browser/ui/views/dao_command_bar_view.h"
 #include "dao/browser/ui/views/dao_tab_identity.h"
@@ -1041,6 +1043,56 @@ IN_PROC_BROWSER_TEST_F(DaoAgentSpaceBrowserTest,
   const std::string* code = result.data.GetDict().FindString("result");
   ASSERT_TRUE(code);
   EXPECT_EQ("AUTHORIZATION_DENIED", *code);
+}
+
+IN_PROC_BROWSER_TEST_F(DaoAgentSpaceBrowserTest,
+                       CountsOnlySuccessfulDaoLiteCreations) {
+  auto* profile_prefs = browser()->GetProfile()->GetPrefs();
+  profile_prefs->SetDict(prefs::kDaoMcpUsageStats, base::test::ParseJsonDict(R"({
+    "totalCalls": 7, "toolCalls": {"create_space": 7}, "lastReset": 1234
+  })"));
+  auto tasks_created = [&] {
+    return BuildDaoMcpUsageStats(profile_prefs)
+        .FindDouble("liteTasksCreated")
+        .value_or(-1);
+  };
+  EXPECT_EQ(0, tasks_created());
+  ASSERT_TRUE(Call("create_space", base::DictValue().Set("name", "Agent")).ok);
+  EXPECT_FALSE(Call("create_space", base::DictValue().Set("name", " "),
+                    DaoToolClient::kMcp).ok);
+  EXPECT_EQ(0, tasks_created());
+
+  ASSERT_TRUE(Call("create_space", base::DictValue().Set("name", "Direct"),
+                   DaoToolClient::kMcp).ok);
+  EXPECT_EQ(1, tasks_created());
+  auto script = Call("run_browser_script", base::DictValue().Set("code", R"JS(
+    const a = await dao.createSpace('First');
+    await a.status('Working');
+    await dao.createSpace('Second', 'about:blank', {logins: false});
+    await a.finish();
+  )JS"), DaoToolClient::kMcp);
+  ASSERT_TRUE(script.ok) << script.data.DebugString();
+  EXPECT_EQ(3, tasks_created());
+
+  // These calls went straight to the space service, bypassing MCP dispatch.
+  const auto usage = BuildDaoMcpUsageStats(profile_prefs);
+  EXPECT_EQ(7, usage.FindDouble("totalCalls"));
+  EXPECT_EQ(7, usage.FindDoubleByDottedPath("toolCalls.create_space"));
+  EXPECT_EQ(1234, usage.FindDouble("lastReset"));
+  ResetDaoMcpUsageStats(profile_prefs, base::Time::Now());
+  EXPECT_EQ(0, tasks_created());
+}
+
+IN_PROC_BROWSER_TEST_F(DaoAgentSpaceBrowserTest,
+                       ClosingBeforeCreationReplyDoesNotCount) {
+  base::test::TestFuture<DaoBrowserToolResult> future;
+  StartCall("create_space", base::DictValue().Set("name", "Cancelled"),
+            future.GetCallback(), {DaoToolClient::kMcp, "client", "Test"});
+  ASSERT_EQ(1u, service_->GetActiveSpaceCount());
+  ASSERT_TRUE(service_->Stop(service_->GetSpaces().back()->id()));
+  EXPECT_EQ("SPACE_CLOSED", ErrorCode(future.Take()));
+  EXPECT_EQ(0, BuildDaoMcpUsageStats(browser()->GetProfile()->GetPrefs())
+                   .FindDouble("liteTasksCreated"));
 }
 
 IN_PROC_BROWSER_TEST_F(DaoAgentSpaceBrowserTest, ScriptsDriveSpaces) {
