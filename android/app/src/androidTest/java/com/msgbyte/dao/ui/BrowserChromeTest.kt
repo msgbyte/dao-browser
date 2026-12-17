@@ -13,10 +13,12 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -25,8 +27,6 @@ import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.core.app.ApplicationProvider
 import com.msgbyte.dao.R
-import com.composables.icons.lucide.Download
-import com.composables.icons.lucide.Lucide
 import com.msgbyte.dao.browser.ActiveDownloadSummary
 import com.msgbyte.dao.browser.SiteSecurityDetails
 import com.msgbyte.dao.browser.SiteSecurityState
@@ -64,9 +64,13 @@ class BrowserChromeTest {
                         onMenu = { menuClicks++ },
                         activeDownloads = downloads.value,
                     )
-                    DrawerItem(Lucide.Download, R.string.downloads, badgeCount = downloads.value.count) {
-                        downloadClicks++
-                    }
+                    BrowserMenuItems(
+                        activeDownloads = downloads.value,
+                        darkTheme = false,
+                        onDarkThemeChange = {},
+                        onScan = {},
+                        onOpen = { if (it == BrowserDestination.Downloads) downloadClicks++ },
+                    )
                 }
             }
         }
@@ -84,31 +88,43 @@ class BrowserChromeTest {
             SemanticsProperties.StateDescription,
             context.getString(R.string.active_download_count, 2),
         )
-        menu.assert(downloading)
-        drawerItem.assert(downloading)
-        composeRule.onNode(SemanticsMatcher.expectValue(
+        val quarter = SemanticsMatcher.expectValue(
             SemanticsProperties.ProgressBarRangeInfo,
             ProgressBarRangeInfo(0.25f, 0f..1f),
-        )).assertIsDisplayed()
+        )
+        menu.assertIsDisplayed().assert(downloading).assert(hasAnyDescendant(quarter))
+        drawerItem.assertIsDisplayed().assert(downloading).assert(hasAnyDescendant(quarter))
         assertEquals(idleBounds, address.fetchSemanticsNode().boundsInRoot)
         assertTrue(imagesDiffer(idleImage, address.captureToImage()))
+
+        val quarterImage = drawerItem.captureToImage()
+        composeRule.runOnIdle { downloads.value = ActiveDownloadSummary(2, 0.75f) }
+        assertTrue(
+            "The drawer ring must advance even when the count stays the same",
+            imagesDiffer(quarterImage, drawerItem.captureToImage()),
+        )
+
         composeRule.runOnIdle {
             downloads.value = ActiveDownloadSummary(1)
         }
 
-        menu.assert(SemanticsMatcher.expectValue(
+        val oneDownload = SemanticsMatcher.expectValue(
             SemanticsProperties.StateDescription,
             context.getString(R.string.active_download_count, 1),
-        ))
-        composeRule.onNode(SemanticsMatcher.expectValue(
+        )
+        val indeterminate = SemanticsMatcher.expectValue(
             SemanticsProperties.ProgressBarRangeInfo,
             ProgressBarRangeInfo.Indeterminate,
-        )).assertIsDisplayed()
+        )
+        menu.assert(oneDownload).assert(hasAnyDescendant(indeterminate))
+        drawerItem.assert(oneDownload).assert(hasAnyDescendant(indeterminate))
 
         composeRule.runOnIdle { downloads.value = ActiveDownloadSummary() }
 
         menu.assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.StateDescription))
         drawerItem.assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.StateDescription))
+        composeRule.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo))
+            .assertCountEquals(0)
         assertTrue(!imagesDiffer(idleImage, address.captureToImage()))
 
         // Click after pixel checks so native ripple animations cannot change the screenshots.

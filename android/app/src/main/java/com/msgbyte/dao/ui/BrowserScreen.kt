@@ -65,7 +65,6 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -74,6 +73,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.clearText
@@ -145,6 +145,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import com.composables.icons.lucide.Bookmark
 import com.composables.icons.lucide.ChevronLeft
@@ -884,7 +885,7 @@ private fun NewTabScreen(
                 Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).padding(top = 16.dp),
             ) {
                 BrowserMenuItems(
-                    activeDownloadCount = activeDownloads.count,
+                    activeDownloads = activeDownloads,
                     darkTheme = darkTheme,
                     onDarkThemeChange = onDarkThemeChange,
                     onScan = {
@@ -1503,7 +1504,7 @@ private fun BrowsingScreen(
                 canGoBack = content?.canGoBack == true,
                 canGoForward = content?.canGoForward == true,
                 isBookmarked = isBookmarked,
-                activeDownloadCount = activeDownloads.count,
+                activeDownloads = activeDownloads,
                 darkTheme = darkTheme,
                 onDarkThemeChange = onDarkThemeChange,
                 onToggleBookmark = {
@@ -2083,8 +2084,8 @@ private fun BrowserDrawerLayout(
 }
 
 @Composable
-private fun BrowserMenuItems(
-    activeDownloadCount: Int,
+internal fun BrowserMenuItems(
+    activeDownloads: ActiveDownloadSummary,
     darkTheme: Boolean,
     onDarkThemeChange: (Boolean) -> Unit,
     onScan: () -> Unit,
@@ -2093,9 +2094,11 @@ private fun BrowserMenuItems(
     DrawerItem(Lucide.ScanLine, R.string.scan_qr, onClick = onScan)
     DrawerItem(Lucide.History, R.string.history) { onOpen(BrowserDestination.History) }
     DrawerItem(Lucide.Bookmark, R.string.bookmarks) { onOpen(BrowserDestination.Bookmarks) }
-    DrawerItem(Lucide.Download, R.string.downloads, badgeCount = activeDownloadCount) {
-        onOpen(BrowserDestination.Downloads)
-    }
+    DrawerItem(
+        Lucide.Download,
+        R.string.downloads,
+        trailingContent = { DownloadCountBadge(activeDownloads) },
+    ) { onOpen(BrowserDestination.Downloads) }
     DrawerItem(Lucide.Puzzle, R.string.extensions) { onOpen(BrowserDestination.Extensions) }
     DrawerItem(
         if (darkTheme) Lucide.Sun else Lucide.Moon,
@@ -2105,12 +2108,29 @@ private fun BrowserMenuItems(
 }
 
 @Composable
+private fun DownloadCountBadge(downloads: ActiveDownloadSummary) {
+    if (downloads.count == 0) return
+
+    DownloadProgressRing(downloads, Modifier.padding(start = 12.dp)) {
+        Text(
+            stringResource(R.string.download_count_badge, downloads.count),
+            modifier = Modifier.padding(3.dp).clearAndSetSemantics {},
+            color = LocalNovaColors.current.brand,
+            autoSize = TextAutoSize.StepBased(minFontSize = 6.sp, maxFontSize = 12.sp),
+            lineHeight = 1.em,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
 private fun BrowserDrawer(
     controller: BrowserTabsController,
     canGoBack: Boolean,
     canGoForward: Boolean,
     isBookmarked: Boolean,
-    activeDownloadCount: Int,
+    activeDownloads: ActiveDownloadSummary,
     darkTheme: Boolean,
     onDarkThemeChange: (Boolean) -> Unit,
     onToggleBookmark: () -> Unit,
@@ -2142,7 +2162,7 @@ private fun BrowserDrawer(
         }
         HorizontalDivider(Modifier.padding(horizontal = 16.dp, vertical = 14.dp), color = colors.border)
         DrawerItem(Lucide.House, R.string.home, onClick = onHome)
-        BrowserMenuItems(activeDownloadCount, darkTheme, onDarkThemeChange, onScan, onOpen)
+        BrowserMenuItems(activeDownloads, darkTheme, onDarkThemeChange, onScan, onOpen)
     }
 }
 
@@ -2214,30 +2234,21 @@ private fun DrawerTile(
 }
 
 @Composable
-internal fun DrawerItem(icon: ImageVector, labelRes: Int, badgeCount: Int = 0, onClick: () -> Unit) {
+private fun DrawerItem(
+    icon: ImageVector,
+    labelRes: Int,
+    trailingContent: @Composable () -> Unit = {},
+    onClick: () -> Unit,
+) {
     val colors = LocalNovaColors.current
-    val downloadDescription = stringResource(R.string.active_download_count, badgeCount)
     Row(
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).semantics {
-            if (badgeCount > 0) stateDescription = downloadDescription
-        }.padding(horizontal = 20.dp, vertical = 12.dp),
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 20.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(icon, null, tint = colors.muted, modifier = Modifier.size(21.dp))
         Spacer(Modifier.width(13.dp))
         Text(stringResource(labelRes), modifier = Modifier.weight(1f), color = colors.foreground,
             fontSize = 14.5.sp, fontWeight = FontWeight.Medium)
-        if (badgeCount > 0) {
-            Text(
-                stringResource(R.string.download_count_badge, badgeCount),
-                modifier = Modifier.padding(start = 12.dp).widthIn(min = 24.dp)
-                    .background(colors.brand, CircleShape).padding(horizontal = 7.dp, vertical = 2.dp)
-                    .clearAndSetSemantics {},
-                color = colors.onAccent,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold,
-                textAlign = TextAlign.Center,
-            )
-        }
+        trailingContent()
     }
 }
