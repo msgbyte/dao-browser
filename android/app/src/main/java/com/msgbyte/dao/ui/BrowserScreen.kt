@@ -1843,33 +1843,9 @@ internal fun AddressBar(
                 onClick = onTabs,
                 modifier = Modifier.size(32.dp),
             )
-            val downloadDescription = stringResource(R.string.active_download_count, activeDownloads.count)
-            IconButton(
-                onClick = onMenu,
-                modifier = Modifier.size(32.dp).semantics {
-                    if (activeDownloads.count > 0) stateDescription = downloadDescription
-                },
-            ) {
+            IconButton(onClick = onMenu, modifier = Modifier.size(32.dp)) {
                 if (activeDownloads.count > 0) {
-                    Box(contentAlignment = Alignment.Center) {
-                        val progressModifier = Modifier.size(24.dp)
-                        val downloadProgress = activeDownloads.progress
-                        if (downloadProgress == null) {
-                            CircularProgressIndicator(
-                                modifier = progressModifier,
-                                color = colors.brand,
-                                strokeWidth = 2.dp,
-                                trackColor = colors.brand.copy(alpha = .18f),
-                            )
-                        } else {
-                            CircularProgressIndicator(
-                                progress = { downloadProgress },
-                                modifier = progressModifier,
-                                color = colors.brand,
-                                strokeWidth = 2.dp,
-                                trackColor = colors.brand.copy(alpha = .18f),
-                            )
-                        }
+                    DownloadProgressRing(activeDownloads) {
                         Icon(Lucide.Download, stringResource(R.string.menu), tint = colors.brand, modifier = Modifier.size(14.dp))
                     }
                 } else {
@@ -1877,6 +1853,39 @@ internal fun AddressBar(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun DownloadProgressRing(
+    downloads: ActiveDownloadSummary,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    val color = LocalNovaColors.current.brand
+    val description = stringResource(R.string.active_download_count, downloads.count)
+    Box(
+        modifier = modifier.size(24.dp).semantics { stateDescription = description },
+        contentAlignment = Alignment.Center,
+    ) {
+        val progress = downloads.progress
+        if (progress == null) {
+            CircularProgressIndicator(
+                modifier = Modifier.fillMaxSize(),
+                color = color,
+                strokeWidth = 2.dp,
+                trackColor = color.copy(alpha = .18f),
+            )
+        } else {
+            CircularProgressIndicator(
+                progress = { progress },
+                modifier = Modifier.fillMaxSize(),
+                color = color,
+                strokeWidth = 2.dp,
+                trackColor = color.copy(alpha = .18f),
+            )
+        }
+        content()
     }
 }
 
