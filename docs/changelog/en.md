@@ -4,6 +4,8 @@
 
 ### [Unreleased] Unreleased
 
+### [1.0.152] - 2026-12-18
+
 - Closing the active tab after restoring a window no longer makes the sidebar jump to the bottom.
 - In Settings > Local agent collaboration, you can see how many Dao Lite tasks you've created in this profile and reset the count with your tool usage. Dao also sends Tianji a creation event without task names, URLs, or contents.
 
