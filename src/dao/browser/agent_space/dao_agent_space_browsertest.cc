@@ -873,6 +873,39 @@ IN_PROC_BROWSER_TEST_F(DaoAgentSpaceBrowserTest,
 }
 
 IN_PROC_BROWSER_TEST_F(DaoAgentSpaceBrowserTest,
+                       RequestUserHelpRejectsMissingTab) {
+  const std::string space_id =
+      CreateSpace(embedded_test_server()->GetURL("/title1.html"));
+  ASSERT_TRUE(WaitForLoad(space_id));
+  DaoAgentSpace* space = Space(space_id);
+  auto* first = space->GetActiveContents();
+  auto* tabs = TabListInterface::From(space->browser());
+  auto* tab = tabs->OpenTab(embedded_test_server()->GetURL("/title2.html"),
+                            /*index=*/0, /*foreground=*/false);
+  ASSERT_TRUE(tab);
+  const std::string closed_id = GetSidebarTabId(tab->GetContents());
+  tabs->CloseTab(tab->GetHandle());
+  ASSERT_TRUE(base::test::RunUntil([&] { return !space->FindTab(closed_id); }));
+
+  const std::string outside_id =
+      GetSidebarTabId(browser()->tab_strip_model()->GetActiveWebContents());
+  for (const auto& id : {closed_id, outside_id}) {
+    base::test::TestFuture<DaoBrowserToolResult> help;
+    StartCall("request_user_help",
+              base::DictValue()
+                  .Set("space_id", space_id)
+                  .Set("tab_id", id)
+                  .Set("reason", "Verify your identity"),
+              help.GetCallback());
+    ASSERT_TRUE(help.IsReady());
+    EXPECT_EQ("TAB_NOT_FOUND", ErrorCode(help.Take()));
+    EXPECT_EQ(DaoAgentSpaceState::kRunning, space->state());
+    EXPECT_EQ(first, space->GetActiveContents());
+    EXPECT_TRUE(space->handoff_message().empty());
+  }
+}
+
+IN_PROC_BROWSER_TEST_F(DaoAgentSpaceBrowserTest,
                        RequestUserHelpSelectsPendingDialogTab) {
   const std::string space_id =
       CreateSpace(embedded_test_server()->GetURL("/title1.html"));

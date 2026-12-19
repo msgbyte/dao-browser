@@ -4,7 +4,7 @@
 
 ### [Unreleased] Unreleased
 
-- When an AI task asks for your help, the task window now switches to the tab that needs your attention.
+- When an AI task asks for your help, the task window now switches to the tab that needs your attention. If the AI requests a tab that has already closed, Dao asks it to choose again.
 
 ### [1.0.152] - 2026-12-18
 

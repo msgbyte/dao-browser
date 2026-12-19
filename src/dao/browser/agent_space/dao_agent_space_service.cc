@@ -1101,13 +1101,23 @@ void DaoAgentSpaceService::RequestUserHelp(const DaoAgentSpaceClient& client,
         DaoToolErrorCode::kInvalidArgument, "reason must not be blank.")));
     return;
   }
-  WaitForHandBack(client, std::move(request_id), space->id(), std::move(callback));
+  content::WebContents* target = nullptr;
+  if (const std::string* tab_id = arguments.FindString("tab_id")) {
+    target = space->FindTab(*tab_id);
+    if (!target) {
+      std::move(callback).Run(ErrorResult(MakeDaoToolError(
+          DaoToolErrorCode::kTabNotFound,
+          "The requested tab is not in this space. Call list_tabs with the "
+          "space_id to find the correct tab before requesting help.")));
+      return;
+    }
+  }
+  WaitForHandBack(client, std::move(request_id), space->id(),
+                  std::move(callback));
   if (space->state() == DaoAgentSpaceState::kUserInControl) {
     return;
   }
   // The agent's current target can be a background tab.
-  const std::string* tab_id = arguments.FindString("tab_id");
-  content::WebContents* target = tab_id ? space->FindTab(*tab_id) : nullptr;
   if (!target && space->pending_dialog()) {
     target = space->FindTab(space->pending_dialog()->tab_id);
   }

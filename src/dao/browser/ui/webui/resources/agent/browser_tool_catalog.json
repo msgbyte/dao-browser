@@ -1309,7 +1309,7 @@
           },
           "tab_id": {
             "type": "string",
-            "description": "Tab to show the user first. Defaults to the tab with a pending dialog or the current task tab."
+            "description": "Tab to show the user first. If omitted, Dao selects the tab with a pending dialog or the current task tab. An ID outside this space or a closed tab returns TAB_NOT_FOUND without handing over control."
           }
         },
         "required": [
