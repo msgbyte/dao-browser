@@ -352,6 +352,10 @@ content::WebContents* DaoAgentSpace::GetPreviewContents() const {
     if (auto* target = GetCurrentContents()) {
       return target;
     }
+  } else if (!pending_handoff_tab_id_.empty()) {
+    if (auto* target = FindTab(pending_handoff_tab_id_)) {
+      return target;
+    }
   }
   return GetActiveContents();
 }
@@ -762,8 +766,12 @@ void DaoAgentSpace::HandOffToUser(DaoAgentSpaceHandoffReason reason,
     handoff_snapshot_ = SnapshotTabUrls();
     // Activating a tab can synchronously show its pending dialog. Give the
     // user control first so the dialog cannot trigger a second activation.
-    if (target && target != GetActiveContents()) {
-      ActivateTab(GetOrCreateSidebarTabId(target));
+    if (target) {
+      const std::string tab_id = GetOrCreateSidebarTabId(target);
+      if (!IsWindowVisible()) {
+        pending_handoff_tab_id_ = tab_id;
+      }
+      ActivateTab(tab_id);
     }
   }
   UpdateTabControl();
@@ -819,6 +827,7 @@ base::DictValue DaoAgentSpace::ReturnToAgent() {
   state_ = DaoAgentSpaceState::kRunning;
   handoff_reason_ = DaoAgentSpaceHandoffReason::kNone;
   handoff_message_.clear();
+  pending_handoff_tab_id_.clear();
   handoff_snapshot_.clear();
   TouchActivity();
   UpdateTabControl();
@@ -845,6 +854,7 @@ void DaoAgentSpace::MarkClosed(DaoAgentSpaceState state, std::string summary) {
 
 void DaoAgentSpace::DetachWindow() {
   hide_window_callback_.Cancel();
+  pending_handoff_tab_id_.clear();
   if (executor_) {
     std::unique_ptr<DaoBrowserToolExecutor> executor = std::move(executor_);
     executor->CancelAll(MakeDaoToolError(DaoToolErrorCode::kSpaceClosed,
@@ -947,10 +957,15 @@ base::ListValue DaoAgentSpace::TakeDialogReports() {
   return std::exchange(dialog_reports_, base::ListValue());
 }
 
-void DaoAgentSpace::ShowWindow() {
+void DaoAgentSpace::ShowWindow(std::string_view tab_id) {
   hide_window_callback_.Cancel();
   if (!browser_ || !browser_->GetWindow()) {
     return;
+  }
+  // Restore the requested page once. Later shows respect the user's selection.
+  const std::string pending = std::exchange(pending_handoff_tab_id_, {});
+  if (!tab_id.empty() || !pending.empty()) {
+    ActivateTab(tab_id.empty() ? pending : tab_id);
   }
   ui::BaseWindow* window = browser_->GetWindow();
   if (!has_been_shown_) {
@@ -1020,7 +1035,9 @@ void DaoAgentSpace::ActivateTab(std::string_view tab_id) {
   }
   for (tabs::TabInterface* tab : tab_list->GetAllTabs()) {
     if (GetSidebarTabId(tab->GetContents()) == tab_id) {
-      tab_list->ActivateTab(tab->GetHandle());
+      if (tab != tab_list->GetActiveTab()) {
+        tab_list->ActivateTab(tab->GetHandle());
+      }
       return;
     }
   }

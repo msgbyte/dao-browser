@@ -210,7 +210,7 @@ class DaoAgentSpace : public DaoPageTools::UiDelegate,
   void TrackDownload(download::DownloadItem* item);
   base::ListValue SerializeDownloads() const;
 
-  void ShowWindow();
+  void ShowWindow(std::string_view tab_id = {});
   void HideWindow();
   void ActivateTab(std::string_view tab_id);
   content::WebContents* FindTab(std::string_view tab_id) const;
@@ -271,6 +271,8 @@ class DaoAgentSpace : public DaoPageTools::UiDelegate,
   DaoAgentSpaceHandoffReason handoff_reason_ =
       DaoAgentSpaceHandoffReason::kNone;
   std::string handoff_message_;
+  // A popup may take focus before the user first opens a hidden handoff.
+  std::string pending_handoff_tab_id_;
   std::string status_text_;
   std::string summary_;
   base::Time created_at_;

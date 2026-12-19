@@ -856,6 +856,7 @@ IN_PROC_BROWSER_TEST_F(DaoAgentSpaceBrowserTest,
   space->ActivateTab(GetSidebarTabId(first));
   base::test::TestFuture<DaoBrowserToolResult> waiting;
   StartCall("request_user_help", args.Clone(), waiting.GetCallback());
+  ASSERT_TRUE(service_->ShowWindow(space_id));
   EXPECT_EQ(first, space->GetActiveContents());
   ASSERT_TRUE(service_->HandBack(space_id));
   EXPECT_TRUE(help.Take().ok);
@@ -903,6 +904,40 @@ IN_PROC_BROWSER_TEST_F(DaoAgentSpaceBrowserTest,
     EXPECT_EQ(first, space->GetActiveContents());
     EXPECT_TRUE(space->handoff_message().empty());
   }
+}
+
+IN_PROC_BROWSER_TEST_F(DaoAgentSpaceBrowserTest,
+                       RequestUserHelpRestoresTargetAfterHiddenPopup) {
+  const std::string space_id =
+      CreateSpace(embedded_test_server()->GetURL("/title1.html"));
+  ASSERT_TRUE(WaitForLoad(space_id));
+  DaoAgentSpace* space = Space(space_id);
+  auto* target = space->GetActiveContents();
+  base::test::TestFuture<DaoBrowserToolResult> help;
+  StartCall("request_user_help",
+            base::DictValue()
+                .Set("space_id", space_id)
+                .Set("tab_id", GetSidebarTabId(target))
+                .Set("reason", "Review the order"),
+            help.GetCallback());
+  ASSERT_EQ(DaoAgentSpaceState::kUserInControl, space->state());
+
+  // A late popup can become active before the user opens the task window.
+  ASSERT_TRUE(content::ExecJs(target, "window.open('/title2.html');"));
+  ASSERT_TRUE(base::test::RunUntil([&] { return space->GetTabCount() == 2; }));
+  ASSERT_FALSE(space->IsWindowVisible());
+  auto* popup = space->GetActiveContents();
+  ASSERT_NE(target, popup);
+  EXPECT_EQ(target, space->GetPreviewContents());
+  ASSERT_TRUE(service_->ShowWindow(space_id));
+  EXPECT_EQ(target, space->GetActiveContents());
+
+  space->ActivateTab(GetSidebarTabId(popup));
+  ASSERT_TRUE(service_->ShowWindow(space_id));
+  EXPECT_EQ(popup, space->GetActiveContents());
+  EXPECT_EQ(popup, space->GetPreviewContents());
+  ASSERT_TRUE(service_->HandBack(space_id));
+  EXPECT_TRUE(help.Take().ok);
 }
 
 IN_PROC_BROWSER_TEST_F(DaoAgentSpaceBrowserTest,

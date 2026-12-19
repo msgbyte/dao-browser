@@ -724,10 +724,7 @@ bool DaoAgentSpaceService::ShowWindow(std::string_view space_id,
   if (!space || space->is_closed()) {
     return false;
   }
-  if (!tab_id.empty()) {
-    space->ActivateTab(tab_id);
-  }
-  space->ShowWindow();
+  space->ShowWindow(tab_id);
   return true;
 }
 
