@@ -746,7 +746,8 @@ std::string DaoAgentSpace::DescribeRef(std::string_view ref_id) const {
 }
 
 void DaoAgentSpace::HandOffToUser(DaoAgentSpaceHandoffReason reason,
-                                  std::string message) {
+                                  std::string message,
+                                  content::WebContents* target) {
   if (is_closed()) {
     return;
   }
@@ -759,6 +760,11 @@ void DaoAgentSpace::HandOffToUser(DaoAgentSpaceHandoffReason reason,
   }
   if (was_running) {
     handoff_snapshot_ = SnapshotTabUrls();
+    // Activating a tab can synchronously show its pending dialog. Give the
+    // user control first so the dialog cannot trigger a second activation.
+    if (target && target != GetActiveContents()) {
+      ActivateTab(GetOrCreateSidebarTabId(target));
+    }
   }
   UpdateTabControl();
   base::WeakPtr<DaoAgentSpace> weak_this = weak_factory_.GetWeakPtr();

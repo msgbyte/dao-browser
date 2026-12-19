@@ -131,7 +131,7 @@ sees while watching, e.g. `{label: 'Open the cart'}`.
 | `s.eval(code)` | `execute_script` in the page; returns its value. Synchronous code only. |
 | `s.screenshot()` | `capture_screenshot`. Expensive; use rarely. |
 | `s.status(text)` | `set_space_status`: one line of progress shown to the user. |
-| `s.help(reason)` | `request_user_help`: hands the space to the user and waits until they hand it back. |
+| `s.help(reason)` | `request_user_help` selects the tab with a pending dialog or the current task tab and waits for hand-back. Use `s.help(reason, {tabId})` to show a specific tab. |
 | `s.dialog(accept, promptText?)` | `handle_dialog`: answers a page's `confirm` or `prompt`. |
 | `s.finish({keep, summary})` | `finish_space`: closes the space; tabs in `keep` move to the user's window. |
 | `s.call(tool, args)` | Any browser tool with `space_id` filled in. |

@@ -824,6 +824,86 @@ IN_PROC_BROWSER_TEST_F(DaoAgentSpaceBrowserTest,
 }
 
 IN_PROC_BROWSER_TEST_F(DaoAgentSpaceBrowserTest,
+                       RequestUserHelpSelectsBackgroundTargetOnce) {
+  const std::string space_id =
+      CreateSpace(embedded_test_server()->GetURL("/title1.html"));
+  ASSERT_TRUE(WaitForLoad(space_id));
+  DaoAgentSpace* space = Space(space_id);
+  auto* first = space->GetActiveContents();
+  auto opened = Call(
+      "open_tab",
+      base::DictValue()
+          .Set("space_id", space_id)
+          .Set("url", embedded_test_server()->GetURL("/title2.html").spec()));
+  ASSERT_TRUE(opened.ok);
+  ASSERT_TRUE(WaitForLoad(space_id));
+  auto* target = space->GetCurrentContents();
+  ASSERT_NE(first, target);
+  ASSERT_EQ(first, space->GetActiveContents());
+
+  auto args = base::DictValue()
+                  .Set("space_id", space_id)
+                  .Set("reason", "Verify your identity");
+  base::test::TestFuture<DaoBrowserToolResult> help;
+  StartCall("request_user_help", args.Clone(), help.GetCallback());
+  EXPECT_EQ(target, space->GetActiveContents());
+  EXPECT_EQ(target, space->GetPreviewContents());
+  EXPECT_FALSE(space->IsWindowVisible());
+  ASSERT_TRUE(service_->ShowWindow(space_id));
+  EXPECT_EQ(target, space->GetActiveContents());
+
+  // Another waiter must not undo the user's tab choice.
+  space->ActivateTab(GetSidebarTabId(first));
+  base::test::TestFuture<DaoBrowserToolResult> waiting;
+  StartCall("request_user_help", args.Clone(), waiting.GetCallback());
+  EXPECT_EQ(first, space->GetActiveContents());
+  ASSERT_TRUE(service_->HandBack(space_id));
+  EXPECT_TRUE(help.Take().ok);
+  EXPECT_TRUE(waiting.Take().ok);
+
+  // An explicit tab takes precedence even when the window is already open.
+  space->ActivateTab(GetSidebarTabId(target));
+  args.Set("tab_id", GetSidebarTabId(first));
+  base::test::TestFuture<DaoBrowserToolResult> explicit_help;
+  StartCall("request_user_help", std::move(args), explicit_help.GetCallback());
+  EXPECT_EQ(first, space->GetActiveContents());
+  EXPECT_EQ(target, space->GetCurrentContents());
+  ASSERT_TRUE(service_->HandBack(space_id));
+  EXPECT_TRUE(explicit_help.Take().ok);
+}
+
+IN_PROC_BROWSER_TEST_F(DaoAgentSpaceBrowserTest,
+                       RequestUserHelpSelectsPendingDialogTab) {
+  const std::string space_id =
+      CreateSpace(embedded_test_server()->GetURL("/title1.html"));
+  ASSERT_TRUE(WaitForLoad(space_id));
+  DaoAgentSpace* space = Space(space_id);
+  auto* dialog_tab = TabListInterface::From(space->browser())->OpenTab(
+      embedded_test_server()->GetURL("/title2.html"), /*index=*/0,
+      /*foreground=*/false);
+  ASSERT_TRUE(dialog_tab);
+  auto* contents = dialog_tab->GetContents();
+  ASSERT_TRUE(content::WaitForLoadStop(contents));
+  ASSERT_NE(contents, space->GetCurrentContents());
+  ASSERT_NE(contents, space->GetActiveContents());
+  content::ExecuteScriptAsync(contents, "confirm('Continue?')");
+  ASSERT_TRUE(base::test::RunUntil(
+      [&] { return space->pending_dialog().has_value(); }));
+
+  base::test::TestFuture<DaoBrowserToolResult> help;
+  StartCall("request_user_help",
+            base::DictValue().Set("space_id", space_id).Set(
+                "reason", "Review the confirmation"),
+            help.GetCallback());
+  EXPECT_EQ(contents, space->GetActiveContents());
+  EXPECT_EQ(DaoAgentSpaceHandoffReason::kHelpRequested, space->handoff_reason());
+  EXPECT_EQ("Review the confirmation", space->handoff_message());
+  EXPECT_TRUE(space->AnswerDialog(false, std::string()));
+  ASSERT_TRUE(service_->HandBack(space_id));
+  EXPECT_TRUE(help.Take().ok);
+}
+
+IN_PROC_BROWSER_TEST_F(DaoAgentSpaceBrowserTest,
                        RequestUserHelpWaitsForHandBackOrWindowHidden) {
   const GURL initial_url = embedded_test_server()->GetURL("/title1.html");
   const GURL user_url = embedded_test_server()->GetURL("/title2.html");

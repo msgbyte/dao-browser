@@ -1309,7 +1309,7 @@
           },
           "tab_id": {
             "type": "string",
-            "description": "Optional tab to show the user first."
+            "description": "Tab to show the user first. Defaults to the tab with a pending dialog or the current task tab."
           }
         },
         "required": [

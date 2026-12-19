@@ -243,11 +243,11 @@ try {
   await expectPageColor(0, 255);
   assert.equal(await hasPointer(), false, 'previous page pointer on the second page');
   async function waitForSpace(predicate, label) {
-    await until(async () => {
+    return until(async () => {
       const result = await runCli(['call', 'list_spaces']);
       assert.equal(result.code, 0, result.err);
       const space = JSON.parse(result.out).data.spaces.find(s => s.space_id === spaceId);
-      return space && predicate(space);
+      return space && predicate(space) ? space : null;
     }, label);
   }
 
@@ -285,9 +285,8 @@ try {
   const watched = pages.find(target => target.url === `${origin}/second`);
   assert.ok(watched, 'second task tab');
   const watchedSend = await connect(watched.webSocketDebuggerUrl);
-  const navigation = await watchedSend('Page.navigate', {
-    url: `http://localhost:${server.address().port}/landing`,
-  });
+  const landingUrl = `http://localhost:${server.address().port}/landing`;
+  const navigation = await watchedSend('Page.navigate', {url: landingUrl});
   assert.equal(navigation.errorText, undefined);
   await expectPageColor(128, 128);
   console.log('PASS live preview follows a cross-site navigation without reopening the panel');
@@ -297,6 +296,10 @@ try {
     await space.help('Choose the delivery address');
     return (await space.info()).title;`);
   await waitForSpace(s => s.handoff_message === 'Choose the delivery address', 'help requested');
+  await action('show');
+  const shown = await waitForSpace(s => s.window_visible, 'task window opened for help');
+  assert.equal(shown.tabs.find(tab => tab.active)?.url, landingUrl);
+  console.log('PASS a help request shows the page the agent was working on in the background');
   await delay(3500);
   await action('hand_back');
   const continued = await help;

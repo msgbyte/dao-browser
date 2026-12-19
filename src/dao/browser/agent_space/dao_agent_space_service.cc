@@ -259,21 +259,21 @@ void ShowToast(Profile* profile, const std::u16string& message) {
   }
 }
 
-bool HasPendingPermissionPrompt(DaoAgentSpace* space) {
+content::WebContents* FindTabWithPermissionPrompt(DaoAgentSpace* space) {
   BrowserWindowInterface* browser = space->browser();
   TabListInterface* tab_list =
       browser ? TabListInterface::From(browser) : nullptr;
   if (!tab_list) {
-    return false;
+    return nullptr;
   }
   for (tabs::TabInterface* tab : tab_list->GetAllTabs()) {
     auto* manager = permissions::PermissionRequestManager::FromWebContents(
         tab->GetContents());
     if (manager && manager->IsRequestInProgress()) {
-      return true;
+      return tab->GetContents();
     }
   }
-  return false;
+  return nullptr;
 }
 
 }  // namespace
@@ -656,10 +656,7 @@ void DaoAgentSpaceService::HandOffForPage(DaoAgentSpace* space,
   if (!space || space->state() != DaoAgentSpaceState::kRunning) {
     return;
   }
-  if (contents) {
-    space->ActivateTab(GetOrCreateSidebarTabId(contents));
-  }
-  space->HandOffToUser(reason, std::string());
+  space->HandOffToUser(reason, std::string(), contents);
   int message_id = IDS_DAO_AGENT_SPACE_PERMISSION_TOAST;
   switch (reason) {
     case DaoAgentSpaceHandoffReason::kFileChooser:
@@ -1108,10 +1105,17 @@ void DaoAgentSpaceService::RequestUserHelp(const DaoAgentSpaceClient& client,
   if (space->state() == DaoAgentSpaceState::kUserInControl) {
     return;
   }
-  if (const std::string* tab_id = arguments.FindString("tab_id")) {
-    space->ActivateTab(*tab_id);
+  // The agent's current target can be a background tab.
+  const std::string* tab_id = arguments.FindString("tab_id");
+  content::WebContents* target = tab_id ? space->FindTab(*tab_id) : nullptr;
+  if (!target && space->pending_dialog()) {
+    target = space->FindTab(space->pending_dialog()->tab_id);
   }
-  space->HandOffToUser(DaoAgentSpaceHandoffReason::kHelpRequested, reason);
+  if (!target) {
+    target = space->GetCurrentContents();
+  }
+  space->HandOffToUser(DaoAgentSpaceHandoffReason::kHelpRequested, reason,
+                       target);
   space->AddEvent("request_user_help", reason);
   AlertUser(space, l10n_util::GetStringFUTF16(IDS_DAO_AGENT_SPACE_HELP_TOAST,
                                               base::UTF8ToUTF16(space->name()),
@@ -1402,10 +1406,11 @@ void DaoAgentSpaceService::ExecuteInSpace(const DaoAgentSpaceClient& client,
     std::move(callback).Run(ErrorResult(std::move(error)));
     return;
   }
-  if (space->state() == DaoAgentSpaceState::kRunning &&
-      HasPendingPermissionPrompt(space)) {
-    HandOffForPage(space, nullptr,
-                   DaoAgentSpaceHandoffReason::kPermissionPrompt);
+  if (space->state() == DaoAgentSpaceState::kRunning) {
+    if (auto* contents = FindTabWithPermissionPrompt(space)) {
+      HandOffForPage(space, contents,
+                     DaoAgentSpaceHandoffReason::kPermissionPrompt);
+    }
   }
   if (space->state() != DaoAgentSpaceState::kRunning || !space->executor() ||
       !space->session()) {

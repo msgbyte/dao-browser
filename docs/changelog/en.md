@@ -4,6 +4,8 @@
 
 ### [Unreleased] Unreleased
 
+- When an AI task asks for your help, the task window now switches to the tab that needs your attention.
+
 ### [1.0.152] - 2026-12-18
 
 - Closing the active tab after restoring a window no longer makes the sidebar jump to the bottom.

@@ -181,8 +181,11 @@ class DaoAgentSpace : public DaoPageTools::UiDelegate,
   void RememberRefs(const base::Value& query_result);
   std::string DescribeRef(std::string_view ref_id) const;
 
-  // Moves control to the user. In-flight agent calls are cancelled.
-  void HandOffToUser(DaoAgentSpaceHandoffReason reason, std::string message);
+  // Moves control to the user, selects the requested page if any, and
+  // cancels in-flight agent calls.
+  void HandOffToUser(DaoAgentSpaceHandoffReason reason,
+                     std::string message,
+                     content::WebContents* target = nullptr);
   // Returns control to the agent and reports what the user changed.
   base::DictValue ReturnToAgent();
   // Marks the space closed. Callers close the window separately.
