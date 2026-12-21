@@ -84,11 +84,13 @@ class DaoAgentCursorView : public views::View {
   // A hidden cursor first fades in near the target. |target_frame|, in view
   // coords, is drawn as focus brackets; the cursor then waits for the click
   // before it starts idling. Calls |callback| with true on arrival, or false
-  // if canceled or already moving.
+  // if canceled or already moving. Viewport moves supply the current lock
+  // state because the tab's UI notification can arrive after the move.
   void AnimateTo(float x,
                  float y,
                  std::optional<gfx::RectF> target_frame,
-                 AnimationCompleteCallback callback);
+                 AnimationCompleteCallback callback,
+                 std::optional<bool> locked = std::nullopt);
 
   // Play the click shock waves at the current cursor position.
   void PlayClickRipple();

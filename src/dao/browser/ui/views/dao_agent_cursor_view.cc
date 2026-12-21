@@ -18,6 +18,7 @@
 #include "content/public/browser/host_zoom_map.h"
 #include "content/public/browser/render_widget_host_view.h"
 #include "content/public/browser/web_contents.h"
+#include "dao/browser/agent/dao_agent_lock_tab_helper.h"
 #include "dao/browser/ui/views/dao_colors.h"
 #include "third_party/blink/public/common/page/page_zoom.h"
 #include "third_party/skia/include/core/SkPath.h"
@@ -221,7 +222,8 @@ void AnimateAgentCursorInViewport(BrowserView* browser_view,
             std::move(done).Run(moved && target &&
                                 CanAnimateAgentCursorForTarget(target.get()));
           },
-          target->GetWeakPtr(), std::move(callback)));
+          target->GetWeakPtr(), std::move(callback)),
+      DaoAgentLockTabHelper::IsLocked(target));
 }
 
 DaoAgentCursorView::DaoAgentCursorView()
@@ -336,13 +338,17 @@ void DaoAgentCursorView::AnimateOpacity(float opacity,
 void DaoAgentCursorView::AnimateTo(float x,
                                    float y,
                                    std::optional<gfx::RectF> target_frame,
-                                   AnimationCompleteCallback callback) {
+                                   AnimationCompleteCallback callback,
+                                   std::optional<bool> locked) {
   if (state_ == State::kMoving) {
     if (callback) {
       std::move(callback).Run(false);
     }
     return;
   }
+
+  // A coalesced lock update must not recenter or hide a newer action.
+  active_tab_locked_ = locked.value_or(active_tab_locked_);
 
   // Reappear near the target instead of flying in from the center.
   if (cursor_visible_) {

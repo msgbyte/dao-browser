@@ -2776,6 +2776,31 @@ IN_PROC_BROWSER_TEST_F(DaoMcpPageToolsBrowserTest,
 #endif
 
 IN_PROC_BROWSER_TEST_F(DaoMcpPageToolsBrowserTest,
+                       ScriptCancellationAllowsRequestIdReuse) {
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), first_url()));
+  auto session = MakeSessionForActiveTab();
+  content::WebContents* target = session->ResolveTarget().value();
+  ASSERT_TRUE(content::ExecJs(target, "window.executions = 0;"));
+  auto run = [&](std::string code,
+                 base::test::TestFuture<DaoBrowserToolResult>& result) {
+    DaoBrowserToolCall call;
+    call.request_id = "reused-id";
+    call.name = "execute_script";
+    call.arguments.Set("code", std::move(code));
+    executor_->Execute(session.get(), DaoToolClient::kMcp, std::move(call),
+                       result.GetCallback());
+  };
+  base::test::TestFuture<DaoBrowserToolResult> first;
+  run("document.title", first);
+  executor_->Cancel("reused-id");
+  ASSERT_FALSE(first.Get().ok);
+  base::test::TestFuture<DaoBrowserToolResult> next;
+  run("++window.executions", next);
+  ASSERT_TRUE(next.Get().ok);
+  EXPECT_EQ(1, content::EvalJs(target, "window.executions"));
+}
+
+IN_PROC_BROWSER_TEST_F(DaoMcpPageToolsBrowserTest,
                        ScriptSyntaxErrorsPreserveClassificationAndUnlock) {
   ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), first_url()));
   auto session = MakeSessionForActiveTab();

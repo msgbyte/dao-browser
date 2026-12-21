@@ -5290,6 +5290,77 @@ IN_PROC_BROWSER_TEST_F(DaoMcpServiceBrowserTest,
 }
 
 IN_PROC_BROWSER_TEST_F(DaoMcpServiceBrowserTest,
+                       ScriptActionsShowCursorOnTheVisibleTarget) {
+  BrowserView* view = BrowserView::GetBrowserViewForBrowser(browser());
+  content::WebContents* target = view->GetActiveWebContents();
+  ASSERT_TRUE(content::ExecJs(target, R"(
+    document.body.innerHTML = `
+      <style>
+        button, input { position:absolute; left:40px; width:120px;
+                        height:40px; box-sizing:border-box }
+      </style>
+      <button id="action" style="top:60px">Continue</button>
+      <input id="field" style="top:180px">`;
+    window.clicks = 0;
+    action.onclick = () => { ++window.clicks; action.remove(); };
+  )"));
+  FakeApprovalDelegate approval;
+  service_->SetApprovalDelegate(&approval);
+  EnableService();
+  auto client = ConnectClient();
+  ASSERT_TRUE(client);
+  ASSERT_TRUE(client->Send(HelloRequest(nonce())));
+  ASSERT_TRUE(client->Read());
+  ApproveFirstToolCall(client.get(), &approval);
+  ASSERT_TRUE(base::test::RunUntil(
+      [&] { return CanAnimateAgentCursorForTarget(target); }));
+  DaoAgentCursorView* cursor = view->dao_agent_cursor();
+  ASSERT_TRUE(cursor);
+  ASSERT_TRUE(client->Send(ToolCall(
+      "read", "execute_script", base::DictValue().Set("code", "action.id"))));
+  ASSERT_TRUE(client->Read());
+  EXPECT_FALSE(cursor->is_visible());
+
+  ASSERT_TRUE(client->Send(ToolCall(
+      "click", "execute_script",
+      base::DictValue().Set("code", "action.click(); window.clicks"))));
+  auto click = client->Read();
+  ASSERT_TRUE(click && click->FindStringByDottedPath("result.data.result"));
+  EXPECT_EQ("1", *click->FindStringByDottedPath("result.data.result"));
+  EXPECT_TRUE(cursor->IsDrawn());
+  EXPECT_TRUE(gfx::RectF(40, 60, 120, 40)
+                  .Contains(cursor->cursor_position_for_testing()));
+
+  // Deliver the coalesced lock notification during execution, as on a slow
+  // page. Its eventual unlock must not erase the new action feedback.
+  service_->SetDevToolsCommandCallbackForTesting(base::BindRepeating(
+      [](TabStripModel* tabs, const std::string& method) {
+        if (method == "Runtime.evaluate") {
+          tabs->UpdateWebContentsState(tabs->GetActiveWebContents(),
+                                       TabChangeType::kAll);
+        }
+      },
+      browser()->tab_strip_model()));
+  ASSERT_TRUE(client->Send(ToolCall(
+      "edit", "execute_script",
+      base::DictValue().Set("lock_tab", true).Set("code", R"(
+        field.value = 'Dao';
+        field.dispatchEvent(new Event('input', {bubbles: true}));
+        field.value
+      )"))));
+  auto edit = client->Read();
+  ASSERT_TRUE(edit && edit->FindStringByDottedPath("result.data.result"));
+  EXPECT_EQ("Dao", *edit->FindStringByDottedPath("result.data.result"));
+  EXPECT_FALSE(DaoAgentLockTabHelper::IsLocked(target));
+  browser()->tab_strip_model()->UpdateWebContentsState(target,
+                                                       TabChangeType::kAll);
+  EXPECT_TRUE(cursor->IsDrawn());
+  EXPECT_TRUE(gfx::RectF(40, 180, 120, 40)
+                  .Contains(cursor->cursor_position_for_testing()));
+  EXPECT_FALSE(cursor->target_frame_for_testing());
+}
+
+IN_PROC_BROWSER_TEST_F(DaoMcpServiceBrowserTest,
                        BackgroundInputPreservesForegroundCursor) {
   content::WebContents* target =
       browser()->tab_strip_model()->GetActiveWebContents();

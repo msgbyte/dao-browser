@@ -13,6 +13,8 @@
 #include <utility>
 #include <vector>
 
+#include "base/cancelable_callback.h"
+#include "base/functional/callback_helpers.h"
 #include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
 #include "base/memory/ref_counted.h"
@@ -100,6 +102,46 @@ constexpr char kActionCursorScript[] = R"js(
   const bounds = visibleCursorBounds(el);
   return bounds ? JSON.stringify({x: bounds.left + bounds.width / 2,
                                  y: bounds.top + bounds.height / 2}) : '';
+})
+)js";
+
+// Observe synthetic actions in an isolated world so the supplied script runs
+// unmodified. Capture geometry before page handlers can remove the element.
+constexpr char kObserveScriptActions[] = R"js(
+(function(id) {
+  const key = Symbol.for('dao.scriptCursor');
+  if (globalThis[key]) {
+    // Concurrent scripts cannot reliably attribute events to either call.
+    globalThis[key].cancel();
+    return;
+  }
+  const controller = new AbortController();
+  const options = {capture: true, passive: true, signal: controller.signal};
+  let last = null;
+  function record(event) {
+    if (event.isTrusted) return;
+    const target = event.composedPath()[0];
+    if (!(target instanceof Element)) return;
+    const bounds = visibleCursorBounds(target);
+    if (bounds) {
+      last = {x: bounds.left + bounds.width / 2,
+              y: bounds.top + bounds.height / 2,
+              click: event.type === 'click'};
+    }
+  }
+  function cancel() {
+    controller.abort();
+    delete globalThis[key];
+  }
+  globalThis[key] = {cancel, take(token) {
+    if (id !== token) return null;
+    cancel();
+    return last;
+  }};
+  window.addEventListener('pagehide', cancel, options);
+  for (const type of ['click', 'input', 'change']) {
+    window.addEventListener(type, record, options);
+  }
 })
 )js";
 
@@ -901,10 +943,28 @@ struct DaoPageTools::Operation : public content::WebContentsObserver {
 
   ~Operation() override = default;
 
+  void StopScriptObservation() {
+    auto* frame = script_document.AsRenderFrameHostIfValid();
+    if (!script_cursor_id.empty() && frame && frame->IsActive()) {
+      const std::string script =
+          "globalThis[Symbol.for('dao.scriptCursor')]?.take(" +
+          QuoteForJavaScript(script_cursor_id) + ")";
+      script_cursor_id.clear();
+      frame->ExecuteJavaScriptInIsolatedWorld(
+          base::UTF8ToUTF16(script), script_callback.callback(),
+          ISOLATED_WORLD_ID_CHROME_INTERNAL);
+    } else if (!script_callback.IsCancelled()) {
+      script_callback.callback().Run(base::Value());
+    }
+  }
+
   void PrimaryPageChanged(content::Page& page) override {
     Observe(nullptr);
     // Navigation after an action completes must not invalidate its feedback.
     if (pending_result) {
+      if (!script_callback.IsCancelled()) {
+        script_callback.callback().Run(base::Value());
+      }
       return;
     }
     base::WeakPtr<DaoPageTools> owner_copy = owner;
@@ -936,6 +996,11 @@ struct DaoPageTools::Operation : public content::WebContentsObserver {
   bool cursor_started = false;
   bool waiting_for_cursor = false;
   std::optional<DaoBrowserToolResult> pending_result;
+  content::WeakDocumentPtr script_document;
+  std::string script_cursor_id;
+  // Isolated world callbacks are independent of CDP command cancellation.
+  // Scope them to this operation even when the client reuses its request ID.
+  base::CancelableOnceCallback<void(base::Value)> script_callback;
   bool owns_lock = false;
   bool temporary_highlight = false;
   bool persistent_highlight_committed = false;
@@ -1263,7 +1328,8 @@ void DaoPageTools::CollectFocusedCursorBounds(
 
 void DaoPageTools::MoveActionCursor(std::string_view request_id,
                                    double x,
-                                   double y) {
+                                   double y,
+                                   bool click) {
   Operation* operation = FindOperation(request_id);
   if (!operation || !ui_delegate_) {
     return;
@@ -1274,8 +1340,8 @@ void DaoPageTools::MoveActionCursor(std::string_view request_id,
   ui_delegate_->MoveCursor(
       operation->target.get(), x, y, std::nullopt,
       base::BindOnce(
-          [](base::WeakPtr<DaoPageTools> self,
-             std::string request_id, bool moved) {
+          [](base::WeakPtr<DaoPageTools> self, std::string request_id,
+             bool click, bool moved) {
             if (!self) {
               return;
             }
@@ -1288,6 +1354,9 @@ void DaoPageTools::MoveActionCursor(std::string_view request_id,
             operation->waiting_for_cursor = false;
             if (moved) {
               self->TrackCursor(operation->target.get());
+              if (click) {
+                self->ui_delegate_->PlayClickRipple(operation->target.get());
+              }
             }
             if (operation->pending_result) {
               self->Finish(
@@ -1295,7 +1364,7 @@ void DaoPageTools::MoveActionCursor(std::string_view request_id,
                   std::move(*operation->pending_result));
             }
           },
-          weak_factory_.GetWeakPtr(), std::string(request_id)));
+          weak_factory_.GetWeakPtr(), std::string(request_id), click));
 }
 
 void DaoPageTools::ShowActionCursor(std::string_view request_id,
@@ -1540,6 +1609,8 @@ void DaoPageTools::FinishError(std::string_view request_id,
 }
 
 void DaoPageTools::CleanupOperation(Operation* operation) {
+  operation->script_callback.Cancel();
+  operation->StopScriptObservation();
   ReleaseLock(operation);
   ClearTemporaryHighlight(operation);
   if (operation && operation->name == "highlight_element" &&
@@ -3019,7 +3090,6 @@ void DaoPageTools::ExecuteScript(std::string_view request_id) {
   }
   const bool lock_tab =
       operation->arguments.FindBool("lock_tab").value_or(false);
-  const std::string code_copy = *code;
   if (lock_tab && !ValidateOperationTarget(request_id)) {
     return;
   }
@@ -3030,8 +3100,31 @@ void DaoPageTools::ExecuteScript(std::string_view request_id) {
     }
     AcquireLock(operation);
   }
+  if (!ui_delegate_ ||
+      operation->target->GetVisibility() == content::Visibility::HIDDEN) {
+    EvaluateScript(request_id);
+    return;
+  }
+  auto* frame = operation->target->GetPrimaryMainFrame();
+  operation->script_document = frame->GetWeakDocumentPtr();
+  operation->script_cursor_id =
+      base::Uuid::GenerateRandomV4().AsLowercaseString();
+  operation->script_callback.Reset(base::IgnoreArgs<base::Value>(base::BindOnce(
+      &DaoPageTools::EvaluateScript, weak_factory_.GetWeakPtr(),
+      std::string(request_id))));
+  frame->ExecuteJavaScriptInIsolatedWorld(
+      base::UTF8ToUTF16(WithCursorGeometry(kObserveScriptActions) + "(" +
+                        QuoteForJavaScript(operation->script_cursor_id) + ")"),
+      operation->script_callback.callback(), ISOLATED_WORLD_ID_CHROME_INTERNAL);
+}
+
+void DaoPageTools::EvaluateScript(std::string_view request_id) {
+  Operation* operation = FindOperation(request_id);
+  if (!operation) {
+    return;
+  }
   base::DictValue params;
-  params.Set("expression", code_copy);
+  params.Set("expression", *operation->arguments.FindString("code"));
   params.Set("returnByValue", true);
   SendCommand(
       request_id, "Runtime.evaluate", std::move(params),
@@ -3065,9 +3158,42 @@ void DaoPageTools::ExecuteScript(std::string_view request_id) {
                 data.Set("error", std::move(json));
               }
             }
+            Operation* operation = self->FindOperation(request_id);
+            if (operation->script_cursor_id.empty()) {
+              self->FinishSuccess(request_id, base::Value(std::move(data)));
+              return;
+            }
+            // Only the script needs input exclusion. Its visual feedback
+            // belongs to the tab after that temporary lock is released.
+            self->ReleaseLock(operation);
+            operation->waiting_for_cursor = true;
             self->FinishSuccess(request_id, base::Value(std::move(data)));
+            operation->script_callback.Reset(base::BindOnce(
+                &DaoPageTools::OnScriptAction, self, request_id));
+            operation->StopScriptObservation();
           },
           weak_factory_.GetWeakPtr(), std::string(request_id)));
+}
+
+void DaoPageTools::OnScriptAction(std::string request_id, base::Value action) {
+  Operation* operation = FindOperation(request_id);
+  if (!operation) {
+    return;
+  }
+  const auto* point = action.GetIfDict();
+  if (point && operation->target &&
+      operation->script_document.AsRenderFrameHostIfValid() ==
+          operation->target->GetPrimaryMainFrame()) {
+    const auto x = point->FindDouble("x");
+    const auto y = point->FindDouble("y");
+    if (x && y && std::isfinite(*x) && std::isfinite(*y)) {
+      MoveActionCursor(request_id, *x, *y,
+                       point->FindBool("click").value_or(false));
+      return;
+    }
+  }
+  operation->waiting_for_cursor = false;
+  Finish(request_id, std::move(*operation->pending_result));
 }
 
 }  // namespace dao

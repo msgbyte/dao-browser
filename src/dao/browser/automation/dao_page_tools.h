@@ -133,7 +133,10 @@ class DaoPageTools {
       std::vector<content::WeakDocumentPtr> frames,
       base::ListValue bounds,
       base::OnceClosure continuation);
-  void MoveActionCursor(std::string_view request_id, double x, double y);
+  void MoveActionCursor(std::string_view request_id,
+                        double x,
+                        double y,
+                        bool click = false);
   void ShowActionCursor(std::string_view request_id,
                         std::string element_expression,
                         base::OnceClosure continuation);
@@ -177,6 +180,8 @@ class DaoPageTools {
   void ExecuteTypeText(std::string_view request_id);
   void InsertText(std::string_view request_id);
   void ExecuteScript(std::string_view request_id);
+  void EvaluateScript(std::string_view request_id);
+  void OnScriptAction(std::string request_id, base::Value action);
 
   raw_ptr<DaoDevToolsClient> devtools_client_;
   raw_ptr<UiDelegate> ui_delegate_;
