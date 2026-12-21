@@ -890,6 +890,8 @@
 
 ### [Unreleased] Unreleased
 
+### [1.3.3] - 2026-12-22
+
 - The Downloads count in the sidebar now sits inside a progress ring that matches the one in the address bar.
 - Opening pages with a long browsing history no longer reloads all past visits. History and bookmarks now load in the background at startup.
 - Dao stops checking download progress once all downloads finish and checks again when a new download starts or you return to the screen.

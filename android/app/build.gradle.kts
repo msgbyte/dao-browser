@@ -28,8 +28,8 @@ android {
         applicationId = "com.msgbyte.dao"
         minSdk = 26
         targetSdk = 36
-        versionCode = 20
-        versionName = "1.3.2"
+        versionCode = 21
+        versionName = "1.3.3"
         resValue(
             "string",
             "mozilla_components_version",
