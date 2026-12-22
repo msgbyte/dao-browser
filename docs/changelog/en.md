@@ -4,6 +4,8 @@
 
 ### [Unreleased] Unreleased
 
+- The command bar no longer suggests switching to tabs in Dao Lite tasks. You can still open the same pages from bookmarks or history.
+
 ### [1.0.153] - 2026-12-22
 
 - When an AI task asks for your help, the task window shows the right tab even if a popup opened in the meantime. If the AI requests a tab that has already closed, Dao asks it to choose again.

@@ -501,9 +501,7 @@ for measured overhead and the unvalidated 5 MiB memory target.
     excluding the active tab, other profiles and Agent Space windows. Enter
     switches to the highlighted tab without creating one. For a single-word
     prefix it favors matching open-tab hosts or titles, then matching history
-    and bookmark results from Chromium. Only a matched tab in a normal browser
-    window offers Switch Tab. A bookmark for a site open only in Agent Space
-    opens in the user’s window. Exact addresses keep an Open action and
+    and bookmark results from Chromium. Exact addresses keep an Open action and
     keyword searches remain available. Typed input first and Arc style keep
     the query intact during keyboard browsing; Tab accepts an explicitly
     selected row, and Enter executes the highlight. Enhanced suggestions,
@@ -512,7 +510,12 @@ for measured overhead and the unvalidated 5 MiB memory target.
     including UUIDs, without requiring `@tabs`. All three strategies show a
     localized `Switch Tab` label; accepting the row activates the existing tab
     instead of opening a duplicate. Matching stays within the same profile and
-    private-browsing context. Open-tab results retain the matched tab's identity,
+    private-browsing context. All three strategies exclude Dao Lite (Agent
+    Space) tabs from open-tab suggestions and switching, even when the task
+    window is visible. Bookmarks and history entries for a page open only in
+    a task still open in the user's window. If a regular window also has the
+    page open, Switch Tab targets the user's copy.
+    Open-tab results retain the matched tab's identity,
     distinguishing full URLs including fragments and same-URL tabs with different
     titles. Moving a target to another window preserves the destination;
     closing it or navigating it elsewhere makes the stale action a no-op.
