@@ -4,6 +4,8 @@
 
 ### [Unreleased] Unreleased
 
+### [1.0.153] - 2026-12-22
+
 - When an AI task asks for your help, the task window shows the right tab even if a popup opened in the meantime. If the AI requests a tab that has already closed, Dao asks it to choose again.
 - When AI uses a script to click buttons or fill in a form, the blue pointer now shows the last visible control that received a click or reported a change.
 
