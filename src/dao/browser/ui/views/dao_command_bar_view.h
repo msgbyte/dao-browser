@@ -154,8 +154,8 @@ class DaoCommandBarView : public views::View,
 
   void Navigate(const AutocompleteMatch* match);
   void SwitchToOpenTab(const AutocompleteMatch& match);
+  bool IsEligibleTabWindow(const BrowserWindowInterface* window) const;
   tabs::TabHandle FindOpenTabTarget(const AutocompleteMatch& match) const;
-  tabs::TabHandle FindOpenTabTargetByUrl(const GURL& url) const;
   // Feeds the accepted input -> match association into the shortcuts
   // database so ShortcutsProvider ranks this destination higher for the
   // same prefix next time (mirrors ChromeOmniboxClient's behavior).
@@ -233,8 +233,10 @@ class DaoCommandBarView : public views::View,
   std::vector<AutocompleteMatch> visible_matches_;
   ACMatches arc_tab_matches_;
   std::vector<SuggestionRow> displayed_rows_;
-  // Keep each open-tab result bound across asynchronous updates of one query.
-  std::map<std::pair<GURL, std::u16string>, tabs::TabHandle> open_tab_targets_;
+  // Keep each tab switch bound across asynchronous updates of one query.
+  // URL-only matches have no title, distinct from an open tab with no title.
+  std::map<std::pair<GURL, std::optional<std::u16string>>, tabs::TabHandle>
+      open_tab_targets_;
 
   std::unique_ptr<AutocompleteController> autocomplete_controller_;
   std::unique_ptr<ChromeAutocompleteSchemeClassifier> scheme_classifier_;

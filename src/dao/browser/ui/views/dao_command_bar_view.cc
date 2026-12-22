@@ -304,9 +304,16 @@ bool MatchesArcPrefix(const GURL& url,
          base::i18n::ToLower(title).starts_with(prefix);
 }
 
-bool IsArcTabWindow(const BrowserWindowInterface* window) {
-  return window->GetType() == BrowserWindowInterface::TYPE_NORMAL &&
-         !DaoAgentSpaceService::IsAgentSpaceBrowser(window);
+bool IsTabSwitch(const AutocompleteMatch& match) {
+  return match.type == AutocompleteMatchType::kOpenTab ||
+         match.has_tab_match.value_or(false);
+}
+
+auto OpenTabKey(const AutocompleteMatch& match) {
+  return std::make_pair(match.destination_url,
+                        match.type == AutocompleteMatchType::kOpenTab
+                            ? std::make_optional(match.description)
+                            : std::nullopt);
 }
 
 std::vector<std::u16string> CommandTerms(const CommandDefinition& command) {
@@ -1264,8 +1271,7 @@ void DaoCommandBarView::CollectArcTabMatches(const std::u16string& prefix) {
   std::vector<tabs::TabInterface*> matches;
   auto* active = browser_->GetTabStripModel()->GetActiveWebContents();
   for (auto* window : GetAllBrowserWindowInterfaces()) {
-    if (window->GetProfile() != browser_->GetProfile() ||
-        window->IsDeleteScheduled() || !IsArcTabWindow(window)) {
+    if (!IsEligibleTabWindow(window)) {
       continue;
     }
     auto* model = window->GetTabStripModel();
@@ -1288,18 +1294,15 @@ void DaoCommandBarView::CollectArcTabMatches(const std::u16string& prefix) {
   for (auto* tab : matches) {
     auto* contents = tab->GetContents();
     const GURL& url = contents->GetLastCommittedURL();
-    if (!open_tab_targets_
-             .emplace(std::make_pair(url, contents->GetTitle()),
-                      tab->GetHandle())
-             .second) {
-      continue;
-    }
     AutocompleteMatch match(nullptr, 0, false, AutocompleteMatchType::kOpenTab);
     match.destination_url = url;
+    match.description = contents->GetTitle();
+    if (!open_tab_targets_.emplace(OpenTabKey(match), tab->GetHandle()).second) {
+      continue;
+    }
     match.fill_into_edit = base::UTF8ToUTF16(url.spec());
     match.contents = url_formatter::FormatUrl(url);
     match.contents_class = {{0, AutocompleteMatch::ACMatchClassification::URL}};
-    match.description = contents->GetTitle();
     if (!match.description.empty()) {
       match.description_class = {
           {0, AutocompleteMatch::ACMatchClassification::NONE}};
@@ -1458,33 +1461,32 @@ void DaoCommandBarView::UpdateSuggestions(const AutocompleteInput& input) {
           match.provider->type() == AutocompleteProvider::Type::kShortcuts) {
         match.type = AutocompleteMatchType::kHistoryUrl;
       }
-      if (match.type == AutocompleteMatchType::kOpenTab) {
-        auto [target, inserted] = open_tab_targets_.try_emplace(
-            std::make_pair(match.destination_url, match.description),
-            tabs::TabHandle::Null());
+      const bool open_tab = match.type == AutocompleteMatchType::kOpenTab;
+      if (IsTabSwitch(match)) {
+        auto [target, inserted] =
+            open_tab_targets_.try_emplace(OpenTabKey(match));
         if (inserted) {
           target->second = FindOpenTabTarget(match);
         }
-        if (arc_style) {
-          if (!target->second.Get()) {
-            continue;
-          }
-          match.has_tab_match = true;
-          auto local_tabs =
-              base::span(visible_matches_).first(arc_tab_matches_.size());
-          auto local = std::ranges::find_if(local_tabs, [&](const auto& tab) {
-            return tab.destination_url == match.destination_url &&
-                   tab.description == match.description;
-          });
-          if (local != local_tabs.end()) {
-            // Keep the recent-tab position and Chromium's deletable duplicates.
-            *local = std::move(match);
-            continue;
-          }
+        // A URL suggestion remains useful even without a user tab to switch to.
+        // Keep a previously bound, closed tab inert until the query changes.
+        if (open_tab && target->second == tabs::TabHandle::Null()) {
+          continue;
         }
-      } else if (arc_style) {
-        // Chromium's URL-only tab flag also matches Agent Space windows.
-        match.has_tab_match = false;
+        match.has_tab_match = target->second.Get() != nullptr;
+      }
+      if (arc_style && open_tab && !arc_tab_matches_.empty()) {
+        auto local_tabs =
+            base::span(visible_matches_).first(arc_tab_matches_.size());
+        auto local = std::ranges::find_if(local_tabs, [&](const auto& tab) {
+          return tab.destination_url == match.destination_url &&
+                 tab.description == match.description;
+        });
+        if (local != local_tabs.end()) {
+          // Keep the recent-tab position and Chromium's deletable duplicates.
+          *local = std::move(match);
+          continue;
+        }
       }
       visible_matches_.push_back(std::move(match));
     }
@@ -1812,17 +1814,13 @@ void DaoCommandBarView::AddTypedInputSuggestion(const GURL& typed_url,
           url::IsSameOriginWith(upgraded_url, first.destination_url))) &&
         !InlineCompletionForMatch(first, user_input_text_).empty();
   }
-  const auto is_tab = [](const AutocompleteMatch& match) {
-    return match.type == AutocompleteMatchType::kOpenTab ||
-           match.has_tab_match.value_or(false);
-  };
   std::erase_if(displayed_rows_, [&](const SuggestionRow& row) {
     if (row.kind != SuggestionRow::Kind::kAutocomplete) {
       return false;
     }
     const auto& match = visible_matches_[row.index];
     // Keyword searches can share edit text while targeting a different search.
-    if (is_tab(match) || match.from_keyword ||
+    if (IsTabSwitch(match) || match.from_keyword ||
         match.type == AutocompleteMatchType::kSearchOtherEngine) {
       return false;
     }
@@ -1851,7 +1849,7 @@ void DaoCommandBarView::AddTypedInputSuggestion(const GURL& typed_url,
     if (row.kind == SuggestionRow::Kind::kAskAi) {
       return 2;
     }
-    return is_tab(visible_matches_[row.index]) ? 0 : 3;
+    return IsTabSwitch(visible_matches_[row.index]) ? 0 : 3;
   };
   if (experimental) {
     std::stable_sort(displayed_rows_.begin(), displayed_rows_.end(),
@@ -2539,40 +2537,17 @@ void DaoCommandBarView::RecordShortcut(const AutocompleteMatch& match) {
   shortcuts_backend->AddOrUpdateShortcut(user_input_text_, match);
 }
 
-tabs::TabHandle DaoCommandBarView::FindOpenTabTarget(
-    const AutocompleteMatch& match) const {
-  const bool arc_style = ArcStyleEnabled();
-  auto* active_browser =
-      arc_style ? browser_.get()
-                : GetLastActiveBrowserWindowInterfaceWithAnyProfile();
-  auto* active_contents = active_browser
-                              ? active_browser->GetTabStripModel()
-                                    ->GetActiveWebContents()
-                              : nullptr;
-  for (auto* candidate : GetAllBrowserWindowInterfaces()) {
-    if (candidate->GetProfile() != browser_->GetProfile() ||
-        candidate->IsDeleteScheduled() ||
-        (arc_style && !IsArcTabWindow(candidate))) {
-      continue;
-    }
-    auto* model = candidate->GetTabStripModel();
-    for (int index = 0; index < model->count(); ++index) {
-      auto* tab = model->GetTabAtIndex(index);
-      auto* contents = tab->GetContents();
-      if (contents != active_contents &&
-          contents->GetLastCommittedURL() == match.destination_url &&
-          (!arc_style || contents->GetVisibleURL() == match.destination_url) &&
-          contents->GetTitle() == match.description) {
-        return tab->GetHandle();
-      }
-    }
-  }
-  return tabs::TabHandle::Null();
+bool DaoCommandBarView::IsEligibleTabWindow(
+    const BrowserWindowInterface* window) const {
+  return window && window->GetProfile() == browser_->GetProfile() &&
+         !window->IsDeleteScheduled() &&
+         window->GetType() == BrowserWindowInterface::TYPE_NORMAL &&
+         !DaoAgentSpaceService::IsAgentSpaceBrowser(window);
 }
 
-tabs::TabHandle DaoCommandBarView::FindOpenTabTargetByUrl(
-    const GURL& url) const {
-  if (!url.is_valid()) {
+tabs::TabHandle DaoCommandBarView::FindOpenTabTarget(
+    const AutocompleteMatch& match) const {
+  if (!match.destination_url.is_valid()) {
     return tabs::TabHandle::Null();
   }
   auto* active_contents =
@@ -2582,22 +2557,26 @@ tabs::TabHandle DaoCommandBarView::FindOpenTabTargetByUrl(
     for (int index = 0; index < model->count(); ++index) {
       auto* tab = model->GetTabAtIndex(index);
       auto* contents = tab->GetContents();
-      if (contents != active_contents && contents->GetVisibleURL() == url) {
+      if (contents == active_contents ||
+          contents->GetVisibleURL() != match.destination_url) {
+        continue;
+      }
+      if (match.type != AutocompleteMatchType::kOpenTab ||
+          (contents->GetLastCommittedURL() == match.destination_url &&
+           contents->GetTitle() == match.description)) {
         return tab->GetHandle();
       }
     }
     return tabs::TabHandle::Null();
   };
   // Prefer a matching tab already in the current window before migrating one.
-  if (IsArcTabWindow(browser_)) {
+  if (IsEligibleTabWindow(browser_)) {
     if (auto handle = find_in_window(browser_); handle.Get()) {
       return handle;
     }
   }
   for (auto* candidate : GetAllBrowserWindowInterfaces()) {
-    if (candidate == browser_ ||
-        candidate->GetProfile() != browser_->GetProfile() ||
-        candidate->IsDeleteScheduled() || !IsArcTabWindow(candidate)) {
+    if (candidate == browser_ || !IsEligibleTabWindow(candidate)) {
       continue;
     }
     if (auto handle = find_in_window(candidate); handle.Get()) {
@@ -2608,8 +2587,7 @@ tabs::TabHandle DaoCommandBarView::FindOpenTabTargetByUrl(
 }
 
 void DaoCommandBarView::SwitchToOpenTab(const AutocompleteMatch& match) {
-  const auto target = open_tab_targets_.find(
-      std::make_pair(match.destination_url, match.description));
+  const auto target = open_tab_targets_.find(OpenTabKey(match));
   const auto handle = target == open_tab_targets_.end()
                           ? tabs::TabHandle::Null()
                           : target->second;
@@ -2619,9 +2597,7 @@ void DaoCommandBarView::SwitchToOpenTab(const AutocompleteMatch& match) {
   Hide();
   auto* tab = handle.Get();
   auto* target_browser = tab ? tab->GetBrowserWindowInterface() : nullptr;
-  if (!target_browser || target_browser->IsDeleteScheduled() ||
-      target_browser->GetProfile() != browser_->GetProfile() ||
-      (ArcStyleEnabled() && !IsArcTabWindow(target_browser)) ||
+  if (!IsEligibleTabWindow(target_browser) ||
       tab->GetContents()->GetVisibleURL() != accepted_match.destination_url) {
     return;
   }
@@ -2683,8 +2659,9 @@ void DaoCommandBarView::Navigate(const AutocompleteMatch* match) {
        !match->destination_url.is_valid())) {
     return;
   }
-  if (match && match->type == AutocompleteMatchType::kOpenTab &&
-      privacy == InputPrivacy::kNormal) {
+  // Use only the validated target. Chromium's SWITCH_TO_TAB would search all
+  // windows again, including an Agent Space with the same URL.
+  if (match && privacy == InputPrivacy::kNormal && IsTabSwitch(*match)) {
     SwitchToOpenTab(*match);
     return;
   }
@@ -2711,25 +2688,7 @@ void DaoCommandBarView::Navigate(const AutocompleteMatch* match) {
   params.url_typed_with_http_scheme =
       input.typed_url_had_http_scheme() && url == typed_url &&
       (!use_match || match->type == AutocompleteMatchType::kUrlWhatYouTyped);
-  const bool switch_tab = use_match && match->has_tab_match.value_or(false);
-  if (switch_tab && from_new_tab_mode) {
-    const tabs::TabHandle target_handle = FindOpenTabTargetByUrl(url);
-    Dismiss();
-    if (tabs::TabInterface* target_tab = target_handle.Get();
-        target_tab &&
-        DaoSidebarUIHandler::MoveOpenTabToTopAndActivate(browser_,
-                                                         target_tab)) {
-      return;
-    }
-    params.disposition = WindowOpenDisposition::SWITCH_TO_TAB;
-    params.path_behavior = NavigateParams::RESPECT;
-    ::Navigate(&params);
-    return;
-  }
-  if (switch_tab) {
-    params.disposition = WindowOpenDisposition::SWITCH_TO_TAB;
-    params.path_behavior = NavigateParams::RESPECT;
-  } else if (from_new_tab_mode) {
+  if (from_new_tab_mode) {
     params.disposition = WindowOpenDisposition::NEW_FOREGROUND_TAB;
     params.tabstrip_index = 0;
     params.web_app_navigation_data.emplace();
@@ -2737,11 +2696,9 @@ void DaoCommandBarView::Navigate(const AutocompleteMatch* match) {
   }
   Dismiss();
   ::Navigate(&params);
-  if (!switch_tab) {
-    auto* view = BrowserView::GetBrowserViewForBrowser(browser_);
-    if (view && view->GetActiveContentsWebView()) {
-      view->GetActiveContentsWebView()->RequestFocus();
-    }
+  auto* view = BrowserView::GetBrowserViewForBrowser(browser_);
+  if (view && view->GetActiveContentsWebView()) {
+    view->GetActiveContentsWebView()->RequestFocus();
   }
 }
 

@@ -1,0 +1,25 @@
+diff --git a/chrome/browser/autocomplete/tab_matcher_desktop.cc b/chrome/browser/autocomplete/tab_matcher_desktop.cc
+--- a/chrome/browser/autocomplete/tab_matcher_desktop.cc
++++ b/chrome/browser/autocomplete/tab_matcher_desktop.cc
+@@ -12,6 +12,7 @@
+ #include "components/omnibox/common/omnibox_features.h"
+ #include "content/public/browser/navigation_controller.h"
+ #include "content/public/browser/web_contents_user_data.h"
++#include "dao/browser/agent_space/dao_agent_space_service.h"
+ 
+ namespace {
+ class AutocompleteClientWebContentsUserData
+@@ -106,9 +107,11 @@
+ 
+   std::vector<content::WebContents*> all_tabs;
+   for (BrowserWindowInterface* bwi : GetAllBrowserWindowInterfaces()) {
+-    if (profile_ != bwi->GetProfile()) {
+-      // Only look at the same profile (and anonymity level).
++    // Exclude task tabs before scoring and deduplication so they cannot
++    // displace a user's bookmark, history entry or open tab.
++    if (profile_ != bwi->GetProfile() ||
++        dao::DaoAgentSpaceService::IsAgentSpaceBrowser(bwi)) {
+       continue;
+     }
+ 
+     TabStripModel* const tab_strip_model = bwi->GetTabStripModel();
