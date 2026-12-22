@@ -24,6 +24,7 @@
 #include "base/test/values_test_util.h"
 #include "base/values.h"
 #include "build/build_config.h"
+#include "chrome/browser/autocomplete/tab_matcher_desktop.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/lifetime/application_lifetime_desktop.h"
 #include "chrome/browser/lifetime/browser_shutdown.h"
@@ -32,6 +33,7 @@
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_manager.h"
 #include "chrome/browser/profiles/profile_test_util.h"
+#include "chrome/browser/search_engines/template_url_service_factory.h"
 #include "chrome/browser/tab_list/constants.h"
 #include "chrome/browser/tab_list/tab_list_interface.h"
 #include "chrome/browser/ui/browser.h"
@@ -210,10 +212,55 @@ IN_PROC_BROWSER_TEST_F(DaoAgentSpaceBrowserTest,
 }
 
 IN_PROC_BROWSER_TEST_F(DaoAgentSpaceBrowserTest,
-                       ArcBookmarkOpensInUserWindowWhenUrlIsOpenInSpace) {
+                       CommandBarIgnoresHiddenAndVisibleTaskTabs) {
+  const GURL url = embedded_test_server()->GetURL("/title2.html");
+  const std::string space_id = CreateSpace(url);
+  ASSERT_TRUE(WaitForLoad(space_id));
   auto* profile = browser()->GetProfile();
-  profile->GetPrefs()->SetString(prefs::kDaoCommandBarSuggestionStrategy,
-                                 prefs::kCommandBarArc);
+  TabMatcherDesktop matcher(TemplateURLServiceFactory::GetForProfile(profile),
+                            profile);
+  auto* bar =
+      BrowserView::GetBrowserViewForBrowser(browser())->dao_command_bar();
+  AutocompleteMatch task(nullptr, 1000, false,
+                         omnibox::AutocompleteMatchType::kOpenTab);
+  task.destination_url = url;
+  task.description = Space(space_id)->GetCurrentContents()->GetTitle();
+  task.contents = task.fill_into_edit = u"Task tab";
+  task.has_tab_match = true;
+
+  for (bool visible : {false, true}) {
+    SCOPED_TRACE(visible);
+    if (visible) {
+      ASSERT_TRUE(service_->ShowWindow(space_id));
+      browser()->GetWindow()->Activate();
+    }
+    EXPECT_FALSE(matcher.IsTabOpenWithURL(url, nullptr));
+    EXPECT_FALSE(std::ranges::contains(
+        matcher.GetOpenTabs(nullptr, /*exclude_active_tab=*/false), url,
+        &TabMatcher::TabWrapper::url));
+    for (const char* strategy : {prefs::kCommandBarDefault,
+                                 prefs::kCommandBarTypedFirst,
+                                 prefs::kCommandBarArc}) {
+      SCOPED_TRACE(strategy);
+      profile->GetPrefs()->SetString(prefs::kDaoCommandBarSuggestionStrategy,
+                                     strategy);
+      bar->ShowForNewTab();
+      EXPECT_EQ(0, bar->GetVisibleSuggestionCountForTesting());
+      // Even a stale provider result must pass the window check.
+      bar->SetUserInputAndInlineAutocompletionForTesting(u"task", u"");
+      bar->SetAutocompleteMatchesForTesting({task}, true);
+      for (int i = 0; i < bar->GetVisibleSuggestionCountForTesting(); ++i) {
+        EXPECT_NE(task.contents, bar->GetVisibleSuggestionTitleForTesting(i));
+      }
+      bar->Hide();
+    }
+  }
+}
+
+IN_PROC_BROWSER_TEST_F(DaoAgentSpaceBrowserTest,
+                       CommandBarSwitchesOnlyToUserTabsWithSameUrl) {
+  auto* profile = browser()->GetProfile();
+  profile->GetPrefs()->SetBoolean(prefs::kDaoAskAiEnabled, false);
   const GURL url = embedded_test_server()->GetURL("/title1.html");
   const std::string space_id = CreateSpace(url);
   ASSERT_TRUE(WaitForLoad(space_id));
@@ -222,10 +269,8 @@ IN_PROC_BROWSER_TEST_F(DaoAgentSpaceBrowserTest,
 
   auto* bar =
       BrowserView::GetBrowserViewForBrowser(browser())->dao_command_bar();
-  bar->ShowForNewTab();
-  EXPECT_EQ(0, bar->GetVisibleSuggestionCountForTesting());
-  bar->SetUserInputAndInlineAutocompletionForTesting(u"handoff", u"");
-  // Chromium can flag an ordinary bookmark when its URL is open in a space.
+  auto* tabs = browser()->tab_strip_model();
+  auto* origin = tabs->GetActiveWebContents();
   AutocompleteMatch bookmark(nullptr, 1000, false,
                              omnibox::AutocompleteMatchType::kBookmarkTitle);
   bookmark.destination_url = url;
@@ -233,17 +278,45 @@ IN_PROC_BROWSER_TEST_F(DaoAgentSpaceBrowserTest,
   bookmark.contents_class = {
       {0, AutocompleteMatch::ACMatchClassification::NONE}};
   bookmark.has_tab_match = true;
-  bar->SetAutocompleteMatchesForTesting({bookmark}, true);
-  ASSERT_EQ(bookmark.contents, bar->GetVisibleSuggestionTitleForTesting(0));
-  auto* tabs = browser()->tab_strip_model();
-  const int before = tabs->count();
-  bar->HandleKeyEvent(nullptr, ui::KeyEvent(ui::EventType::kKeyPressed,
-                                            ui::VKEY_RETURN, ui::EF_NONE));
-  ASSERT_EQ(before + 1, tabs->count());
-  auto* opened = tabs->GetActiveWebContents();
-  ASSERT_TRUE(content::WaitForLoadStop(opened));
-  EXPECT_EQ(url, opened->GetLastCommittedURL());
-  EXPECT_NE(opened, Space(space_id)->GetCurrentContents());
+  AutocompleteMatch history = bookmark;
+  history.type = omnibox::AutocompleteMatchType::kHistoryUrl;
+  auto accept = [&](const AutocompleteMatch& match) {
+    bar->SetUserInputAndInlineAutocompletionForTesting(u"handoff", u"");
+    bar->SetAutocompleteMatchesForTesting({match}, true);
+    if (bar->GetVisibleSuggestionTitleForTesting(0) != match.contents) {
+      // Typed input first reserves the first row for a search.
+      bar->HandleKeyEvent(nullptr, ui::KeyEvent(ui::EventType::kKeyPressed,
+                                                ui::VKEY_DOWN, ui::EF_NONE));
+    }
+    ASSERT_EQ(match.contents, bar->GetVisibleSuggestionTitleForTesting(
+                                  bar->GetSelectedIndexForTesting()));
+    bar->HandleKeyEvent(nullptr, ui::KeyEvent(ui::EventType::kKeyPressed,
+                                              ui::VKEY_RETURN, ui::EF_NONE));
+  };
+  for (const char* strategy : {prefs::kCommandBarDefault,
+                               prefs::kCommandBarTypedFirst,
+                               prefs::kCommandBarArc}) {
+    SCOPED_TRACE(strategy);
+    profile->GetPrefs()->SetString(prefs::kDaoCommandBarSuggestionStrategy,
+                                   strategy);
+    // Cmd+T must open the bookmark even with a stale URL-only tab flag.
+    bar->ShowForNewTab();
+    accept(bookmark);
+    ASSERT_EQ(2, tabs->count());
+    auto* opened = tabs->GetActiveWebContents();
+    ASSERT_TRUE(content::WaitForLoadStop(opened));
+    EXPECT_EQ(url, opened->GetLastCommittedURL());
+    EXPECT_NE(opened, Space(space_id)->GetCurrentContents());
+
+    // Cmd+L may now switch to the user's copy without another navigation.
+    tabs->ActivateTabAt(tabs->GetIndexOfWebContents(origin));
+    bar->Show();
+    accept(history);
+    EXPECT_EQ(opened, tabs->GetActiveWebContents());
+    ASSERT_EQ(2, tabs->count());
+    tabs->CloseWebContentsAt(tabs->GetIndexOfWebContents(opened),
+                             TabCloseTypes::CLOSE_NONE);
+  }
 }
 
 IN_PROC_BROWSER_TEST_F(DaoAgentSpaceBrowserTest,
