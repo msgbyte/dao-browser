@@ -4,6 +4,7 @@
 
 ### [Unreleased] Unreleased
 
+- You can now run up to 8 background AI tasks at once per profile. Each task can open up to 10 tabs.
 - After you restart Dao, a completed AI task's saved page list still includes extra tabs you opened while in control.
 - Long AI task lists now scroll separately so you can still see your browser tabs in the sidebar.
 - The command bar no longer suggests switching to tabs in Dao Lite tasks. You can still open the same pages from bookmarks or history.

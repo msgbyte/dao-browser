@@ -212,6 +212,37 @@ IN_PROC_BROWSER_TEST_F(DaoAgentSpaceBrowserTest,
 }
 
 IN_PROC_BROWSER_TEST_F(DaoAgentSpaceBrowserTest,
+                       SharesEightActiveSpacesAcrossClients) {
+  const GURL blank("about:blank");
+  for (int i = 0; i < 8; ++i) {
+    ASSERT_FALSE(CreateSpace(blank).empty());
+  }
+  auto extra = Call("create_space", base::DictValue().Set("name", "Extra"),
+                    DaoToolClient::kMcp);
+  EXPECT_EQ("SPACE_LIMIT_REACHED", ErrorCode(extra));
+  ASSERT_EQ(8u, service_->GetActiveSpaceCount());
+
+  ASSERT_TRUE(service_->Stop(service_->GetSpaces().front()->id()));
+  EXPECT_FALSE(CreateSpace(blank).empty());
+  EXPECT_EQ(8u, service_->GetActiveSpaceCount());
+}
+
+IN_PROC_BROWSER_TEST_F(DaoAgentSpaceBrowserTest, AllowsTenTabsPerSpace) {
+  const std::string id = CreateSpace(GURL("about:blank"));
+  ASSERT_TRUE(Space(id));
+  auto open_tab = [&](const std::string& space_id) {
+    return Call("open_tab", base::DictValue().Set("space_id", space_id));
+  };
+  for (int i = 1; i < 10; ++i) {
+    ASSERT_TRUE(open_tab(id).ok);
+  }
+  EXPECT_EQ("SPACE_LIMIT_REACHED", ErrorCode(open_tab(id)));
+  EXPECT_EQ(10, Space(id)->GetTabCount());
+  const std::string other_id = CreateSpace(GURL("about:blank"));
+  EXPECT_TRUE(open_tab(other_id).ok);
+}
+
+IN_PROC_BROWSER_TEST_F(DaoAgentSpaceBrowserTest,
                        CommandBarIgnoresHiddenAndVisibleTaskTabs) {
   const GURL url = embedded_test_server()->GetURL("/title2.html");
   const std::string space_id = CreateSpace(url);

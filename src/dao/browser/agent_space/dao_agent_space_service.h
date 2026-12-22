@@ -70,8 +70,8 @@ class DaoAgentSpaceService : public base::SupportsUserData::Data,
     virtual void OnAgentSpacesChanged() = 0;
   };
 
-  static constexpr size_t kMaxActiveSpaces = 4;
-  static constexpr int kMaxTabsPerSpace = 8;
+  static constexpr size_t kMaxActiveSpaces = 8;
+  static constexpr int kMaxTabsPerSpace = 10;
   static constexpr size_t kMaxClosedRecords = 8;
 
   explicit DaoAgentSpaceService(Profile* profile);
