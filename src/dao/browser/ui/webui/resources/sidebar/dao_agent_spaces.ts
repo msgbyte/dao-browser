@@ -192,6 +192,13 @@ export class DaoAgentSpacesElement extends CrLitElement {
         line-height: 15px;
       }
 
+      .space-list {
+        max-height: 40vh;
+        overflow-x: hidden;
+        overflow-y: auto;
+        scrollbar-width: thin;
+      }
+
       .space {
         margin: 0 8px 2px;
         border-radius: var(--radius-tab, 12px);
@@ -853,7 +860,7 @@ export class DaoAgentSpacesElement extends CrLitElement {
     }
   }
 
-  private toggle_(space: AgentSpaceData) {
+  private async toggle_(space: AgentSpaceData) {
     this.hidePreview_();
     if (this.expandedId_ === space.space_id) {
       this.collapse_();
@@ -868,6 +875,9 @@ export class DaoAgentSpacesElement extends CrLitElement {
     if (!this.isClosed_(space)) {
       sendNative('startAgentSpaceStream', space.space_id);
     }
+    await this.updateComplete;
+    this.shadowRoot?.querySelector('.space.expanded')?.scrollIntoView(
+        {block: 'nearest'});
   }
 
   private toggleSection_() {
@@ -1348,8 +1358,11 @@ export class DaoAgentSpacesElement extends CrLitElement {
           </button>
         ` : nothing}
       </div>
-      ${this.collapsed_ ? nothing :
-                          this.spaces_.map(space => this.renderSpace_(space))}
+      ${this.collapsed_ ? nothing : html`
+        <div class="space-list" @scroll=${this.hidePreview_}>
+          ${this.spaces_.map(space => this.renderSpace_(space))}
+        </div>
+      `}
     `;
   }
 }

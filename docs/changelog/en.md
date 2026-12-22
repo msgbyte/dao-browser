@@ -4,6 +4,7 @@
 
 ### [Unreleased] Unreleased
 
+- Long AI task lists now scroll separately so you can still see your browser tabs in the sidebar.
 - The command bar no longer suggests switching to tabs in Dao Lite tasks. You can still open the same pages from bookmarks or history.
 
 ### [1.0.153] - 2026-12-22

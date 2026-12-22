@@ -88,12 +88,15 @@ describe('dao-agent-spaces', () => {
 
   beforeEach(() => {
     document.body.innerHTML = '';
+    // jsdom does not implement scrolling.
+    HTMLElement.prototype.scrollIntoView = vi.fn();
   });
 
   afterEach(() => {
     document.body.innerHTML = '';
     vi.useRealTimers();
     vi.restoreAllMocks();
+    Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView');
     delete (globalThis as unknown as {chrome?: unknown}).chrome;
   });
 
@@ -166,26 +169,31 @@ describe('dao-agent-spaces', () => {
                                           ['s1-abcd']);
   });
 
-  it('streams the task while its panel is open', async () => {
+  it('scrolls to the open panel once while streaming the task', async () => {
     const {el, send} =
         await createElement({spaces: [space()], currentSpaceId: ''});
 
     click(el.shadowRoot!.querySelector('.row')!);
     await el.updateComplete;
     expect(send).toHaveBeenCalledWith('startAgentSpaceStream', ['s1-abcd']);
+    const scroll = vi.mocked(HTMLElement.prototype.scrollIntoView);
+    expect(scroll).toHaveBeenCalledWith({block: 'nearest'});
+    expect(scroll.mock.contexts[0]).toBe(
+        el.shadowRoot!.querySelector('.space.expanded'));
 
     push('agentSpaceFrame', {spaceId: 's1-abcd', dataUrl: 'data:image/jpeg;x'});
     await el.updateComplete;
     expect(el.shadowRoot!.querySelector('.frame img')!.getAttribute('src'))
         .toBe('data:image/jpeg;x');
+    expect(scroll).toHaveBeenCalledTimes(1);
 
     click(el.shadowRoot!.querySelector('.row')!);
     await el.updateComplete;
     expect(send).toHaveBeenCalledWith('stopAgentSpaceStream', []);
   });
 
-  it.each(['pointerleave', 'native exit', 'disconnect', 'collapsed', 'removed',
-           'finished', 'stopped'])(
+  it.each(['pointerleave', 'scroll', 'native exit', 'disconnect', 'collapsed',
+           'removed', 'finished', 'stopped'])(
       'cancels pending and active hover capture on %s', async reason => {
         vi.useFakeTimers();
         for (const delay of [0, 300]) {
@@ -203,6 +211,9 @@ describe('dao-agent-spaces', () => {
 
           if (reason === 'pointerleave') {
             row.dispatchEvent(new MouseEvent('pointerleave'));
+          } else if (reason === 'scroll') {
+            el.shadowRoot!.querySelector('.space-list')!.dispatchEvent(
+                new Event('scroll'));
           } else if (reason === 'native exit') {
             window.dispatchEvent(new Event(SIDEBAR_POINTER_EXITED_EVENT));
           } else if (reason === 'disconnect') {
@@ -228,6 +239,23 @@ describe('dao-agent-spaces', () => {
           el.remove();
         }
       });
+
+  it('keeps long task lists scrollable below the header', async () => {
+    const {el} = await createElement({
+      spaces: Array.from({length: 16}, (_, i) => space({
+        space_id: String(i),
+        state: i < 8 ? 'finished' : 'running',
+      })),
+      currentSpaceId: '',
+    });
+    const rows = el.shadowRoot!.querySelectorAll(
+        '.section-heading + .space-list .row');
+    expect(rows).toHaveLength(16);
+    expectRuleStyle(el, '.space-list', style => {
+      expect(style.maxHeight).toBe('40vh');
+      expect(style.overflowY).toBe('auto');
+    });
+  });
 
   it('counts running tasks in the section header', async () => {
     const {el} = await createElement({
