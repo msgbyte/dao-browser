@@ -1203,6 +1203,28 @@ IN_PROC_BROWSER_TEST_F(DaoAgentSpaceBrowserTest,
 }
 
 IN_PROC_BROWSER_TEST_F(DaoAgentSpaceBrowserTest,
+                       RestoresPagesBeyondTheAgentTabLimitAfterTakeover) {
+  base::ListValue tabs;
+  for (int i = 0; i < DaoAgentSpaceService::kMaxTabsPerSpace; ++i) {
+    tabs.Append(base::DictValue()
+                    .Set("tab_id", base::NumberToString(i))
+                    .Set("title", "Agent page")
+                    .Set("url", "about:blank"));
+  }
+  tabs.Append(base::DictValue()
+                  .Set("tab_id", "user-tab")
+                  .Set("title", "Page opened during takeover")
+                  .Set("url", "https://example.com/")
+                  .Set("opened_by", "user")
+                  .Set("active", true));
+
+  DaoAgentSpace restored(service_, "restored", "Task", DaoToolClient::kDaoAgent,
+                         "Test", nullptr);
+  restored.RestoreRecord(base::DictValue().Set("tabs", tabs.Clone()));
+  EXPECT_EQ(tabs, restored.SerializeTabs());
+}
+
+IN_PROC_BROWSER_TEST_F(DaoAgentSpaceBrowserTest,
                        RestoredTaskPagesValidateUrlsAndRespectCleanSpaces) {
   DaoAgentSpace restored(service_, "restored", "Task", DaoToolClient::kDaoAgent,
                          "Test", nullptr);

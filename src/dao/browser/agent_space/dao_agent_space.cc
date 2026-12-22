@@ -518,14 +518,13 @@ void DaoAgentSpace::RestoreRecord(const base::DictValue& record) {
   final_tabs_.clear();
   if (uses_logins_) {
     if (const base::ListValue* tabs = record.FindList("tabs")) {
+      // A user can open additional pages while in control. The agent's
+      // live tab limit must not truncate the saved list.
       for (const base::Value& value : *tabs) {
         const base::DictValue* tab = value.GetIfDict();
         if (tab && tab->FindString("tab_id") && tab->FindString("title") &&
             tab->FindString("url")) {
           final_tabs_.Append(tab->Clone());
-          if (final_tabs_.size() == DaoAgentSpaceService::kMaxTabsPerSpace) {
-            break;
-          }
         }
       }
     }
