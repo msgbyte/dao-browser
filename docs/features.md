@@ -1548,8 +1548,8 @@ macOS-style floating control center panel bundling extensions and utilities.
   display scale. Both the main panel and Mini Dao use a four-module white
   margin and center the site's favicon on a small, grid-aligned white space
   when available. Codes at QR version 7 or above omit the favicon to keep
-  alignment patterns visible. Click the main panel's QR image to copy it
-  without closing the panel. A small
+  alignment patterns visible. Click the main panel's QR image to copy a
+  480 × 480 pixel image without closing the panel. A small
   copy icon appears over the image only on hover or keyboard focus, then changes
   to a checkmark with localized confirmation after copying. The clipboard image
   excludes this overlay. Only the URL remains below the image; there is no

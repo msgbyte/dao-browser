@@ -12741,8 +12741,12 @@ IN_PROC_BROWSER_TEST_F(DaoControlCenterPopupBrowserTest,
   ASSERT_FALSE(png.empty());
   const SkBitmap copied_image = gfx::PNGCodec::Decode(png);
   ASSERT_FALSE(copied_image.isNull());
-  EXPECT_TRUE(gfx::BitmapsAreEqual(
-      image.GetRepresentation(1.0f).GetBitmap(), copied_image));
+  EXPECT_EQ(480, copied_image.width());
+  EXPECT_TRUE(gfx::BitmapsAreEqual(image.GetRepresentation(2.0f).GetBitmap(),
+                                   copied_image));
+  const auto decoded = DaoQrCodeDecoder::DecodeBitmapBlocking(copied_image);
+  ASSERT_EQ(1u, decoded.size());
+  EXPECT_EQ("data:text/html,copy-qr", decoded.front().text);
   EXPECT_TRUE(popup->GetVisible());
   EXPECT_TRUE(qr_view->GetVisible());
   EXPECT_EQ(l10n_util::GetStringUTF16(IDS_DAO_CONTROL_CENTER_QR_IMAGE_COPIED),

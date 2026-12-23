@@ -37,6 +37,7 @@ namespace dao {
 
 namespace {
 constexpr int kQrSize = 240;
+constexpr float kQrClipboardScale = 2.0f;
 constexpr int kQrPadding = 12;
 constexpr int kQrCornerRadius = 10;
 constexpr int kBackButtonCornerRadius = 8;
@@ -265,7 +266,7 @@ void DaoControlCenterQrView::OnCopyImageClicked() {
   }
   {
     ui::ScopedClipboardWriter writer(ui::ClipboardBuffer::kCopyPaste);
-    writer.WriteImage(image.GetRepresentation(1.0f).GetBitmap());
+    writer.WriteImage(image.GetRepresentation(kQrClipboardScale).GetBitmap());
   }
   copy_button_->SetCopied(true);
 }
