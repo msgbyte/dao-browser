@@ -172,6 +172,7 @@
 #include "dao/browser/pip/dao_pip_interceptor.h"
 #include "dao/browser/pip/dao_pip_resize_utils.h"
 #include "dao/browser/pip/dao_pip_site_rules.h"
+#include "dao/browser/qrcode/dao_qr_code_decoder.h"
 #include "dao/browser/strings/grit/dao_strings.h"
 #include "dao/browser/ui/views/dao_address_bar_view.h"
 #include "dao/browser/ui/views/dao_agent_cursor_view.h"
@@ -12812,7 +12813,7 @@ IN_PROC_BROWSER_TEST_F(DaoControlCenterPopupBrowserTest,
 
 IN_PROC_BROWSER_TEST_F(DaoControlCenterPopupBrowserTest,
                        QrImageUsesQuietZoneAndDaoLocatorColor) {
-  constexpr char kPayload[] = "data:text/html,qr";
+  constexpr std::string_view kPayload = "data:text/html,qr";
   ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), GURL(kPayload)));
 
   auto* popup = GetBrowserView(browser())->dao_control_center_popup();
@@ -12833,10 +12834,15 @@ IN_PROC_BROWSER_TEST_F(DaoControlCenterPopupBrowserTest,
   const gfx::ImageSkia image = RenderDaoQrCode(result.value(), 200);
   ASSERT_FALSE(image.isNull());
   EXPECT_EQ(SK_ColorWHITE, GetImagePixelColor(image, 0, 0));
-  // The short data URL fits a version-1 QR code, placing this sample inside
-  // the top-left locator's inner square after the quiet zone.
-  EXPECT_EQ(SkColorSetRGB(31, 65, 115), GetImagePixelColor(image, 46, 46));
-  EXPECT_EQ(SkColorSetRGB(31, 65, 115), GetImagePixelColor(image, 24, 46));
+  // Sample the last white module, outer ring and center of the first locator.
+  const float module = 200.0f / (result->qr_size + 8);
+  const int center = static_cast<int>(7.5f * module);
+  EXPECT_EQ(SK_ColorWHITE,
+            GetImagePixelColor(image, static_cast<int>(3.5f * module), center));
+  EXPECT_EQ(SkColorSetRGB(31, 65, 115),
+            GetImagePixelColor(image, static_cast<int>(4.5f * module), center));
+  EXPECT_EQ(SkColorSetRGB(31, 65, 115),
+            GetImagePixelColor(image, center, center));
 
   popup->Hide();
 }
@@ -12847,11 +12853,64 @@ IN_PROC_BROWSER_TEST_F(DaoControlCenterPopupBrowserTest,
   auto result = qr_code_generator::GenerateCode(base::as_byte_span(payload));
   ASSERT_TRUE(result.has_value());
 
-  gfx::ImageSkia image = RenderDaoQrCode(result.value(), 200,
-                                         CreateSolidExtensionIcon(SK_ColorRED));
+  SkBitmap icon;
+  icon.allocN32Pixels(16, 8);
+  icon.eraseColor(SK_ColorRED);
+  const auto image =
+      RenderDaoQrCode(*result, 200, gfx::Image::CreateFrom1xBitmap(icon));
 
   ASSERT_FALSE(image.isNull());
   EXPECT_EQ(SK_ColorRED, GetCenterPixelColor(image));
+  // The wider icon should keep its aspect ratio and padding on all sides.
+  EXPECT_EQ(SK_ColorRED, GetImagePixelColor(image, 105, 100));
+  EXPECT_EQ(SK_ColorWHITE, GetImagePixelColor(image, 100, 105));
+  EXPECT_EQ(SK_ColorWHITE, GetImagePixelColor(image, 108, 100));
+}
+
+IN_PROC_BROWSER_TEST_F(DaoControlCenterPopupBrowserTest,
+                       QrFaviconUsesHighResolutionArtworkAndScansAtEachScale) {
+  constexpr std::string_view kUrl =
+      "https://www.example.test/novel/show.php?id=12345678";
+  auto result = qr_code_generator::GenerateCode(base::as_byte_span(kUrl));
+  ASSERT_TRUE(result.has_value());
+
+  gfx::ImageSkia icon = CreateSolidExtensionIcon(SK_ColorRED).AsImageSkia();
+  SkBitmap large_icon;
+  large_icon.allocN32Pixels(32, 32);
+  large_icon.eraseColor(SK_ColorBLUE);
+  icon.AddRepresentation(gfx::ImageSkiaRep(large_icon, 2.0f));
+  const auto image = RenderDaoQrCode(*result, 240, gfx::Image(icon));
+  ASSERT_FALSE(image.isNull());
+  EXPECT_EQ(gfx::Size(240, 240), image.size());
+  for (float scale : {1.0f, 1.5f, 2.0f}) {
+    SCOPED_TRACE(scale);
+    const SkBitmap& bitmap = image.GetRepresentation(scale).GetBitmap();
+    const int center = static_cast<int>(120 * scale);
+    ASSERT_EQ(2 * center, bitmap.width());
+    ASSERT_EQ(2 * center, bitmap.height());
+    EXPECT_EQ(SK_ColorBLUE, bitmap.getColor(center, center));
+    EXPECT_EQ(SK_ColorWHITE,
+              bitmap.getColor(static_cast<int>(107 * scale), center));
+    const auto decoded = DaoQrCodeDecoder::DecodeBitmapBlocking(bitmap);
+    ASSERT_EQ(1u, decoded.size());
+    EXPECT_EQ(kUrl, decoded.front().text);
+  }
+}
+
+IN_PROC_BROWSER_TEST_F(DaoControlCenterPopupBrowserTest,
+                       QrFaviconPreservesCentralAlignmentPattern) {
+  constexpr std::string_view kUrl = "https://dao.test/path";
+  auto result = qr_code_generator::GenerateCode(base::as_byte_span(kUrl),
+                                                /*min_version=*/7);
+  ASSERT_TRUE(result.has_value());
+  const auto image =
+      RenderDaoQrCode(*result, 240, CreateSolidExtensionIcon(SK_ColorRED));
+  ASSERT_FALSE(image.isNull());
+  EXPECT_EQ(SkColorSetRGB(52, 98, 166), GetCenterPixelColor(image));
+  const auto decoded = DaoQrCodeDecoder::DecodeBitmapBlocking(
+      image.GetRepresentation(1.0f).GetBitmap());
+  ASSERT_EQ(1u, decoded.size());
+  EXPECT_EQ(kUrl, decoded.front().text);
 }
 
 IN_PROC_BROWSER_TEST_F(DaoControlCenterPopupBrowserTest,

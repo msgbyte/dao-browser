@@ -17,8 +17,8 @@ struct GeneratedCode;
 
 namespace dao {
 
-// Renders QR data with Dao visual styling and a compact light margin around
-// the encoded modules.
+// Renders each requested scale from the QR matrix with a four-module margin.
+// Dense codes omit the optional favicon to protect alignment patterns.
 gfx::ImageSkia RenderDaoQrCode(const qr_code_generator::GeneratedCode& code,
                                int size);
 gfx::ImageSkia RenderDaoQrCode(const qr_code_generator::GeneratedCode& code,

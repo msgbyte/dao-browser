@@ -1544,8 +1544,12 @@ macOS-style floating control center panel bundling extensions and utilities.
   icon badges with the Dao accent while active, and expose toggle state to
   accessibility. High Performance Mode replaces the Security tile and stays in
   sync with the active tab. Compact QR Code, Mini Dao, and More tiles sit below
-- **DaoControlCenterQrView** — Generates the current page's QR code with its
-  favicon. Click the QR image to copy it without closing the panel. A small
+- **DaoControlCenterQrView** — Generates the current page's QR code at the
+  display scale. Both the main panel and Mini Dao use a four-module white
+  margin and center the site's favicon on a small, grid-aligned white space
+  when available. Codes at QR version 7 or above omit the favicon to keep
+  alignment patterns visible. Click the main panel's QR image to copy it
+  without closing the panel. A small
   copy icon appears over the image only on hover or keyboard focus, then changes
   to a checkmark with localized confirmation after copying. The clipboard image
   excludes this overlay. Only the URL remains below the image; there is no

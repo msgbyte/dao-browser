@@ -811,8 +811,14 @@ persistent background pages, and blocking WebRequest path on every rebase.
   stays open; clicking outside or switching tabs still closes it. Escape closes
   the main, QR, and More panels.
 
-- [ ] Click the QR image to copy it, including its favicon, into an image-capable
-  app without closing the panel. At rest, only the QR image and URL appear;
+- [ ] Scan the same page from the main QR panel and Mini Dao at 100%, 150%
+  and 200% display scaling. Check the four-module white margin and the small
+  centered favicon with clean white padding. Check a page without a favicon
+  and a long URL requiring QR version 7 or higher. Both should keep all
+  center modules. Confirm each scan returns the original URL.
+
+- [ ] Click the main panel's QR image to copy it into an image-capable app
+  without closing the panel. At rest, only the QR image and URL appear;
   hovering or focusing the image reveals a small copy icon in its top-right
   corner. Copying replaces it with a checkmark and localized tooltip/accessibility
   confirmation; the copied bitmap contains no overlay. Reopening resets the
