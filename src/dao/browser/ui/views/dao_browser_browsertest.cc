@@ -18112,6 +18112,29 @@ IN_PROC_BROWSER_TEST_F(DaoMcpApprovalDialogTest,
 }
 
 IN_PROC_BROWSER_TEST_F(DaoMcpApprovalDialogTest,
+                       ShowsUploadOriginAndCompletePaths) {
+  DaoMcpApprovalRequest request{
+      {.name = "Test agent", .version = "1"}, "", base::Time::Now()};
+  request.file_upload = DaoMcpApprovalRequest::FileUpload{
+      .origin = "https://example.com:8443",
+      .paths = {"/tmp/one/report.pdf", "/tmp/two/report.pdf"}};
+  DaoMcpApprovalDialog dialog(request, browser(), base::BindOnce([](bool) {}));
+  EXPECT_EQ(l10n_util::GetStringUTF16(IDS_DAO_UPLOAD_TITLE),
+            dialog.GetWindowTitle());
+  EXPECT_EQ(l10n_util::GetStringUTF16(IDS_DAO_UPLOAD_ALLOW),
+            dialog.GetDialogButtonLabel(ui::mojom::DialogButton::kOk));
+  EXPECT_TRUE(HasDescendantLabelText(
+      dialog.GetContentsView(),
+      l10n_util::GetStringFUTF16(IDS_DAO_UPLOAD_WARNING,
+                                 u"https://example.com:8443")));
+  for (const auto& path : request.file_upload->paths) {
+    EXPECT_TRUE(HasDescendantLabelText(dialog.GetContentsView(),
+                                       base::UTF8ToUTF16(path)));
+  }
+  dialog.DismissWithoutResult();
+}
+
+IN_PROC_BROWSER_TEST_F(DaoMcpApprovalDialogTest,
                        ShowsExactRequestedTabAndScope) {
   DaoMcpApprovalRequest request{
       {.name = "Reported Client", .version = "1.2.3"},

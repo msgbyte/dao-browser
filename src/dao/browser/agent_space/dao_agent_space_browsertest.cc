@@ -1433,6 +1433,49 @@ IN_PROC_BROWSER_TEST_F(DaoAgentSpaceBrowserTest,
                    .FindDouble("liteTasksCreated"));
 }
 
+IN_PROC_BROWSER_TEST_F(DaoAgentSpaceBrowserTest,
+                       ExternalScriptUploadsGeneratedFilesWithoutPicker) {
+  const auto url = embedded_test_server()->GetURL("/title1.html");
+  auto result = Call(
+      "run_browser_script",
+      base::DictValue().Set(
+          "code", base::StrCat({"const s = await dao.createSpace('Upload', '",
+                                url.spec(), "');",
+                                R"JS(
+            await s.eval("document.body.innerHTML = '<input type=file hidden multiple>'");
+            const field = (await s.find({role:'file', require_count:1})).matches[0];
+            const selected = await s.upload(field, [
+              {name: 'report.txt', text: 'Summary \u2713'},
+              {name: 'attachment.bin', base64: 'AP8Q', mime_type: 'application/x-test'}
+            ], {label: 'Attach the files'});
+            return {id: s.id, selected};
+          )JS"})),
+      DaoToolClient::kMcp);
+  ASSERT_TRUE(result.ok) << result.data.DebugString();
+  const auto* data = result.data.GetDict().FindDict("result");
+  ASSERT_TRUE(data) << result.data.DebugString();
+  EXPECT_EQ(2, data->FindIntByDottedPath("selected.count"));
+  auto* space = Space(*data->FindString("id"));
+  ASSERT_TRUE(space);
+  EXPECT_EQ(DaoAgentSpaceState::kRunning, space->state());
+  EXPECT_FALSE(space->IsWindowVisible());
+  auto* target = space->GetCurrentContents();
+  EXPECT_EQ(true, content::EvalJs(target, R"JS(
+    (async () => {
+      const [report, attachment] = document.querySelector('input').files;
+      const form = new FormData();
+      form.append('report', report);
+      form.append('attachment', attachment);
+      const response = await fetch('/echo', {method: 'POST', body: form});
+      const body = await response.text();
+      return report.type === 'text/plain' && body.includes('filename="report.txt"') &&
+          body.includes('Summary \u2713') && body.includes('filename="attachment.bin"') &&
+          body.includes('Content-Type: application/x-test') &&
+          Array.from(new Uint8Array(await attachment.arrayBuffer())).join() === '0,255,16';
+    })()
+  )JS"));
+}
+
 IN_PROC_BROWSER_TEST_F(DaoAgentSpaceBrowserTest, ScriptsDriveSpaces) {
   const GURL url = embedded_test_server()->GetURL("/title1.html");
   DaoBrowserToolResult result = Call(

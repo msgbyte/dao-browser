@@ -320,6 +320,118 @@ IN_PROC_BROWSER_TEST_F(DaoMcpPageToolsBrowserTest,
 }
 
 IN_PROC_BROWSER_TEST_F(DaoMcpPageToolsBrowserTest,
+                       UploadRejectsBadSourcesAndStaleOrInvalidInputs) {
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), first_url()));
+  auto session = MakeSessionForActiveTab();
+  auto* target = session->ResolveTarget().value();
+  ASSERT_TRUE(content::ExecJs(target, R"(
+    document.body.innerHTML = '<input id=upload type=file accept="image/png" hidden>';
+  )"));
+  auto query = Execute(session.get(), "query_elements",
+                       base::DictValue().Set("role", "file"));
+  ASSERT_TRUE(query.ok);
+  const auto& data = query.data.GetDict();
+  const auto* matches = data.FindList("matches");
+  ASSERT_TRUE(matches && matches->size() == 1);
+  const auto& input = (*matches)[0].GetDict();
+  EXPECT_EQ(false, input.FindBool("visible"));
+  EXPECT_EQ(false, input.FindBool("multiple"));
+  EXPECT_EQ("image/png", *input.FindString("accept"));
+  auto refs = base::DictValue()
+                  .Set("document_id", *data.FindString("document_id"))
+                  .Set("snapshot_id", *data.FindString("snapshot_id"))
+                  .Set("ref_id", *input.FindString("ref_id"));
+  auto file = base::DictValue().Set("name", "a.png").Set("base64", "AAE=");
+  auto valid =
+      refs.Clone().Set("files", base::ListValue().Append(file.Clone()));
+  auto reject = [&](base::DictValue args) {
+    auto result = Execute(session.get(), "upload_files", std::move(args));
+    ASSERT_TRUE(result.error);
+    EXPECT_EQ(DaoToolErrorCode::kInvalidArgument, result.error->code);
+    EXPECT_EQ(0, content::EvalJs(target, "upload.files.length"));
+  };
+  reject(refs.Clone());
+  reject(refs.Clone().Set("files", base::ListValue()));
+  reject(refs.Clone().Set("paths", base::ListValue().Append("../a.png")));
+  reject(valid.Clone().Set("paths", base::ListValue().Append("/tmp/a.png")));
+  reject(valid.Clone().Set("document_id", "other"));
+  reject(valid.Clone().Set("files", base::ListValue().Append(file.Clone().Set(
+                                        "text", "ambiguous"))));
+  reject(valid.Clone().Set(
+      "files", base::ListValue().Append(file.Clone().Set("name", "../a.png"))));
+  reject(valid.Clone().Set(
+      "files", base::ListValue().Append(file.Clone().Set("base64", "%%%"))));
+  reject(valid.Clone().Set(
+      "files", base::ListValue().Append(
+                   base::DictValue()
+                       .Set("name", "large")
+                       .Set("text", std::string(4 * 1024 * 1024 + 1, 'x')))));
+  reject(valid.Clone().Set(
+      "files", base::ListValue().Append(file.Clone()).Append(file.Clone())));
+  ASSERT_TRUE(content::ExecJs(target, "upload.disabled = true"));
+  reject(valid.Clone());
+  ASSERT_TRUE(content::ExecJs(
+      target, "upload.disabled = false; upload.webkitdirectory = true"));
+  reject(valid.Clone());
+  ASSERT_TRUE(content::ExecJs(target, "upload.webkitdirectory = false"));
+  ASSERT_TRUE(content::ExecJs(target, R"(
+    const group = document.body.appendChild(document.createElement('fieldset'));
+    group.disabled = true;
+    group.appendChild(upload);
+  )"));
+  reject(valid.Clone());
+  ASSERT_TRUE(content::ExecJs(
+      target, "upload.parentElement.disabled = false; upload.multiple = true"));
+  base::ListValue files;
+  for (int i = 0; i < 20; ++i) {
+    files.Append(file.Clone());
+  }
+  reject(refs.Clone().Set("files", files.Clone().Append(file.Clone())));
+  auto result = Execute(session.get(), "upload_files",
+                        refs.Clone().Set("files", std::move(files)));
+  ASSERT_TRUE(result.ok);
+  EXPECT_EQ(20, content::EvalJs(target, "upload.files.length"));
+  ASSERT_TRUE(content::ExecJs(target, "upload.value = ''"));
+  ASSERT_TRUE(Execute(session.get(), "query_elements").ok);
+  reject(valid.Clone());
+}
+
+IN_PROC_BROWSER_TEST_F(DaoMcpPageToolsBrowserTest,
+                       UploadDeliversTheEntireInlineBudget) {
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), first_url()));
+  auto session = MakeSessionForActiveTab();
+  auto* target = session->ResolveTarget().value();
+  ASSERT_TRUE(content::ExecJs(target, R"(
+    document.body.innerHTML = '<input id=upload type=file>';
+    window.selection = [];
+    for (const name of ['input', 'change']) {
+      document.addEventListener(name, e => selection.push(name + ':' + e.target.files.length));
+    }
+  )"));
+  auto query = Execute(session.get(), "query_elements",
+                       base::DictValue().Set("role", "file"));
+  ASSERT_TRUE(query.ok);
+  const auto& data = query.data.GetDict();
+  const auto* matches = data.FindList("matches");
+  ASSERT_TRUE(matches && matches->size() == 1);
+  constexpr int kBytes = 4 * 1024 * 1024;
+  auto file = base::DictValue()
+                  .Set("name", "report.txt")
+                  .Set("text", std::string(kBytes - 3, 'x') + "end");
+  auto upload =
+      Execute(session.get(), "upload_files",
+              base::DictValue()
+                  .Set("document_id", *data.FindString("document_id"))
+                  .Set("snapshot_id", *data.FindString("snapshot_id"))
+                  .Set("ref_id", *(*matches)[0].GetDict().FindString("ref_id"))
+                  .Set("files", base::ListValue().Append(std::move(file))));
+  ASSERT_TRUE(upload.ok) << upload.error->message;
+  EXPECT_EQ("input:1,change:1", content::EvalJs(target, "selection.join(',')"));
+  EXPECT_EQ(kBytes, content::EvalJs(target, "upload.files[0].size"));
+  EXPECT_EQ("end", content::EvalJs(target, "upload.files[0].slice(-3).text()"));
+}
+
+IN_PROC_BROWSER_TEST_F(DaoMcpPageToolsBrowserTest,
                        QueryElementsSupportsGuardedClick) {
   ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), first_url()));
   auto session = MakeSessionForActiveTab();

@@ -1669,6 +1669,174 @@ IN_PROC_BROWSER_TEST_F(DaoMcpServiceBrowserTest,
 }
 
 IN_PROC_BROWSER_TEST_F(DaoMcpServiceBrowserTest,
+                       UploadPathsRequireOneDecisionPerSelection) {
+  base::ScopedAllowBlockingForTesting allow_blocking;
+  base::ScopedTempDir dir;
+  ASSERT_TRUE(dir.CreateUniqueTempDir());
+  const auto path = dir.GetPath().AppendASCII("report.txt");
+  ASSERT_TRUE(base::WriteFile(path, "generated report"));
+  FakeApprovalDelegate approval;
+  service_->SetApprovalDelegate(&approval);
+  EnableService();
+  auto client = ConnectClient();
+  ASSERT_TRUE(client);
+  ASSERT_TRUE(client->Send(HelloRequest(nonce())));
+  ASSERT_TRUE(client->Read());
+  ASSERT_NO_FATAL_FAILURE(ApproveFirstToolCall(client.get(), &approval));
+  service_->SetPageYoloModeEnabled(true);
+  auto* target = browser()->tab_strip_model()->GetActiveWebContents();
+  ASSERT_TRUE(content::ExecJs(target, R"(
+    document.body.innerHTML = '<input type=file hidden id=attachment>';
+    window.events = [];
+    for (const type of ['input', 'change']) {
+      document.addEventListener(type, e => events.push(type + ':' + e.isTrusted));
+    }
+  )"));
+  ASSERT_TRUE(client->Send(ToolCall("query", "query_elements",
+                                    base::DictValue().Set("role", "file"))));
+  auto query = client->Read();
+  ASSERT_TRUE(query);
+  const auto* data = query->FindDictByDottedPath("result.data");
+  ASSERT_TRUE(data) << query->DebugString();
+  const auto* matches = data->FindList("matches");
+  ASSERT_TRUE(matches && matches->size() == 1);
+  auto args = base::DictValue()
+                  .Set("document_id", *data->FindString("document_id"))
+                  .Set("snapshot_id", *data->FindString("snapshot_id"))
+                  .Set("ref_id", *(*matches)[0].GetDict().FindString("ref_id"))
+                  .Set("paths", base::ListValue().Append(path.AsUTF8Unsafe()));
+  auto start_upload = [&](size_t requests) {
+    ASSERT_TRUE(client->Send(ToolCall("upload", "upload_files", args.Clone())));
+    ASSERT_NO_FATAL_FAILURE(WaitForApprovalRequestCount(&approval, requests));
+    ASSERT_TRUE(approval.request().file_upload);
+    EXPECT_EQ(
+        target->GetPrimaryMainFrame()->GetLastCommittedOrigin().Serialize(),
+        approval.request().file_upload->origin);
+    const auto& requested = *args.FindList("paths");
+    const auto& displayed = approval.request().file_upload->paths;
+    ASSERT_EQ(requested.size(), displayed.size());
+    for (size_t i = 0; i < requested.size(); ++i) {
+      EXPECT_EQ(requested[i].GetString(), displayed[i]);
+    }
+  };
+  auto expect_error = [&](std::string_view code) {
+    auto response = client->Read();
+    ASSERT_TRUE(response);
+    const auto* error = response->FindStringByDottedPath("result.error.code");
+    ASSERT_TRUE(error) << response->DebugString();
+    EXPECT_EQ(code, *error);
+    EXPECT_EQ(0, content::EvalJs(target, "attachment.files.length"));
+  };
+  ASSERT_NO_FATAL_FAILURE(start_upload(2));
+  approval.Resolve(false);
+  ASSERT_NO_FATAL_FAILURE(expect_error("AUTHORIZATION_DENIED"));
+  ASSERT_NO_FATAL_FAILURE(start_upload(3));
+  ASSERT_TRUE(client->Send(CancelRequest("upload")));
+  ASSERT_NO_FATAL_FAILURE(expect_error("TOOL_CANCELLED"));
+  EXPECT_EQ(1u, approval.cancelled_connection_ids().size());
+
+  ASSERT_NO_FATAL_FAILURE(start_upload(4));
+  approval.ResolveAt(2, true);  // A cancelled prompt with the same request id.
+  ASSERT_TRUE(content::ExecJs(
+      target, "attachment.replaceWith(attachment.cloneNode())"));
+  approval.Resolve(true);
+  ASSERT_NO_FATAL_FAILURE(expect_error("INVALID_ARGUMENT"));
+  EXPECT_EQ(0, content::EvalJs(target, "events.length"));
+
+  const auto other = dir.GetPath().AppendASCII("other.txt");
+  ASSERT_TRUE(base::WriteFile(other, "second report"));
+  args.FindList("paths")->Append(other.AsUTF8Unsafe());
+  ASSERT_TRUE(content::ExecJs(target, "attachment.multiple = true"));
+  ASSERT_NO_FATAL_FAILURE(start_upload(5));
+  // A page-defined property must not hide a change to the native control.
+  ASSERT_TRUE(content::ExecJs(target, R"(
+    attachment.removeAttribute('multiple');
+    Object.defineProperty(attachment, 'multiple', {value: true, configurable: true});
+  )"));
+  approval.Resolve(true);
+  ASSERT_NO_FATAL_FAILURE(expect_error("INVALID_ARGUMENT"));
+  ASSERT_TRUE(content::ExecJs(target, "delete attachment.multiple"));
+
+  args.Set("paths", base::ListValue().Append(path.AsUTF8Unsafe()));
+  ASSERT_NO_FATAL_FAILURE(start_upload(6));
+  ASSERT_TRUE(base::DeleteFile(path));
+  ASSERT_TRUE(base::CreateSymbolicLink(other, path));
+  approval.Resolve(true);
+  ASSERT_NO_FATAL_FAILURE(expect_error("INVALID_ARGUMENT"));
+  EXPECT_EQ(0, content::EvalJs(target, "events.length"));
+  ASSERT_TRUE(base::DeleteFile(path));
+  ASSERT_TRUE(base::WriteFile(path, "generated report"));
+
+  ASSERT_NO_FATAL_FAILURE(start_upload(7));
+  approval.Resolve(true);
+  auto response = client->Read();
+  ASSERT_TRUE(response);
+  EXPECT_TRUE(
+      response->FindBoolByDottedPath("result.data.selected").value_or(false))
+      << response->DebugString();
+  EXPECT_EQ(1, response->FindIntByDottedPath("result.data.count"));
+  EXPECT_EQ("input:true,change:true",
+            content::EvalJs(target, "events.join(',')"));
+  EXPECT_EQ("report.txt", content::EvalJs(target, "attachment.files[0].name"));
+  EXPECT_EQ("generated report",
+            content::EvalJs(target, "attachment.files[0].text()"));
+
+  ASSERT_NO_FATAL_FAILURE(start_upload(8));
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(
+      browser(), embedded_test_server()->GetURL("/title2.html")));
+  response = client->Read();
+  ASSERT_TRUE(response);
+  ASSERT_TRUE(response->FindDictByDottedPath("result.error"))
+      << response->DebugString();
+  EXPECT_EQ(2u, approval.cancelled_connection_ids().size());
+  approval.Resolve(true);
+  EXPECT_EQ(0u, service_->page_operation_count_for_testing());
+}
+
+IN_PROC_BROWSER_TEST_F(DaoMcpServiceBrowserTest,
+                       UploadFromLiteScriptPinsSpaceAndAsksInRegularWindow) {
+  base::ScopedAllowBlockingForTesting allow_blocking;
+  base::ScopedTempDir dir;
+  ASSERT_TRUE(dir.CreateUniqueTempDir());
+  const auto path = dir.GetPath().AppendASCII("attachment.pdf");
+  ASSERT_TRUE(base::WriteFile(path, "test attachment"));
+  FakeApprovalDelegate approval;
+  service_->SetApprovalDelegate(&approval);
+  service_->SetSpaceYoloModeEnabled(true);
+  EnableService();
+  auto client = ConnectClient();
+  ASSERT_TRUE(client);
+  ASSERT_TRUE(client->Send(HelloRequest(nonce())));
+  ASSERT_TRUE(client->Read());
+  const auto script =
+      content::JsReplace(R"JS(
+    const s = await dao.createSpace('Attach a file', $1, {logins: false});
+    await s.eval("document.body.innerHTML = '<input type=file hidden>'");
+    const field = (await s.find({role: 'file', require_count: 1})).matches[0];
+    await s.upload(field, $2);
+    const name = await s.eval("document.querySelector('input').files[0].name");
+    await s.finish();
+    return name;
+  )JS",
+                         embedded_test_server()->GetURL("/title1.html").spec(),
+                         path.AsUTF8Unsafe());
+  ASSERT_TRUE(client->Send(ToolCall("run", "run_browser_script",
+                                    base::DictValue().Set("code", script))));
+  ASSERT_NO_FATAL_FAILURE(WaitForApprovalRequestCount(&approval, 1));
+  ASSERT_TRUE(approval.request().file_upload);
+  EXPECT_EQ(browser(), approval.browser());
+  EXPECT_EQ("Test MCP Client", approval.request().client.name);
+  EXPECT_EQ(std::vector<std::string>{path.AsUTF8Unsafe()},
+            approval.request().file_upload->paths);
+  approval.Resolve(true);
+  auto response = client->Read();
+  ASSERT_TRUE(response);
+  const auto* result = response->FindStringByDottedPath("result.data.result");
+  ASSERT_TRUE(result) << response->DebugString();
+  EXPECT_EQ("attachment.pdf", *result);
+}
+
+IN_PROC_BROWSER_TEST_F(DaoMcpServiceBrowserTest,
                        SaveSkillRequiresOneSaveConsentAndPinsProfile) {
   base::ScopedAllowBlockingForTesting allow_blocking;
   FakeApprovalDelegate approval;
