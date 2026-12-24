@@ -248,4 +248,16 @@ describe('browser_tool_catalog', () => {
     expect(switchTab?.description)
         .toContain('not for page-local tabs, links, buttons, or menu items');
   });
+
+  it('asks get_site_skills callers to explain why existing site skills are needed',
+     () => {
+       const entries = validateBrowserToolCatalog(loadCatalogResource()).tools;
+       const getSiteSkills =
+           entries.find(entry => entry.name === 'get_site_skills');
+
+       expect(getSiteSkills?.description)
+           .toContain('why you need to read existing saved skills for this site');
+       expect(getSiteSkills?.description)
+           .toContain('rather than generically describing browsing or fetching site information');
+     });
 });

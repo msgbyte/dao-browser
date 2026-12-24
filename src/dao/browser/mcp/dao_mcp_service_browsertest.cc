@@ -2510,6 +2510,20 @@ IN_PROC_BROWSER_TEST_F(DaoMcpServiceBrowserTest,
     EXPECT_FALSE(
         skills_tool->FindByDottedPath("inputSchema.properties.space_id"));
   }
+  const base::DictValue* get_site_skills_tool =
+      find_tool(*tools, "get_site_skills");
+  ASSERT_TRUE(get_site_skills_tool);
+  const std::string* site_skills_reason_description =
+      get_site_skills_tool->FindStringByDottedPath(
+          "inputSchema.properties.reason.description");
+  ASSERT_TRUE(site_skills_reason_description);
+  EXPECT_NE(std::string::npos,
+            site_skills_reason_description->find(
+                "why you need to read existing saved skills for this site"));
+  EXPECT_NE(std::string::npos,
+            site_skills_reason_description->find(
+                "rather than generically describing browsing or fetching site "
+                "information"));
   const base::DictValue* page_tool = find_tool(*tools, "get_page_info");
   const base::DictValue* list_tool = find_tool(*tools, "list_tabs");
   ASSERT_TRUE(list_tool);
