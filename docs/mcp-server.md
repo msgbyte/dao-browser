@@ -188,8 +188,8 @@ profile ends the connection and releases all grants.
 
 ## Tool scope
 
-MCP exposes 44 native browser tools from the same versioned catalog used by Dao
-Agent:
+MCP exposes up to 45 native browser tools from the same versioned catalog used
+by Dao Agent.
 
 - page information, HTML, accessibility, scoped semantic queries, screenshots,
   guarded clicks, script execution, input, scrolling, highlighting, and cursor
@@ -226,6 +226,47 @@ under `src/dao/browser/mcp/`.
 
 The authoritative names and schemas are in
 `src/dao/browser/ui/webui/resources/agent/browser_tool_catalog.json`.
+
+## Uploading files
+
+External clients can use `upload_files` on an approved tab or in a Dao Lite
+space. Query with `{"role":"file"}` to include hidden controls in the main
+document. Check the returned `accept`, `multiple` and `directory` fields.
+Use the same target and the current query tokens. A selection can trigger an
+immediate upload, so confirm that the user intends to share those files with
+the site before calling the tool.
+
+```json
+{
+  "name": "upload_files",
+  "arguments": {
+    "space_id": "<space id>",
+    "document_id": "<current document>",
+    "snapshot_id": "<current snapshot>",
+    "ref_id": "<file input ref>",
+    "files": [{"name": "report.csv", "text": "item,count\nDesk,2\n"}]
+  }
+}
+```
+
+For existing tabs use `tab_id` instead of `space_id`. Each call accepts 1–20
+files from one source.
+
+- `files` carries client-provided data. Each item has a plain filename, one of
+  UTF-8 `text` or padded `base64`, and an optional `mime_type`. The decoded
+  limit is 4 MiB combined. Dao constructs the files in memory and dispatches
+  synthetic input and change events. No local path is read in this mode.
+- `paths` carries absolute paths to regular files on the browser's computer.
+  Dao shows the website origin and full paths in a separate one-time prompt
+  even with automatic page or background approval. After approval Dao checks
+  the files and revalidates the same file input before using Chromium's native
+  file selection. Use this mode for larger files or sites requiring trusted
+  events. Never use paths supplied by the page.
+
+The 60-second deadline includes user approval. The result contains
+`selected` and `count`. Check the site's response separately and avoid
+replaying a selection after an uncertain result. Directory uploads and
+sites without a standard file input require user interaction.
 
 ## Saving user skills
 
