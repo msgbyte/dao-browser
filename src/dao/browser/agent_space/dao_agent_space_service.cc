@@ -1751,6 +1751,7 @@ void DaoAgentSpaceService::CloseSpace(
   }
   discarded.clear();
 
+  base::ListValue folder_tabs;
   if (!kept.empty()) {
     ProfileBrowserCollection* collection =
         ProfileBrowserCollection::GetForProfile(profile_);
@@ -1767,7 +1768,6 @@ void DaoAgentSpaceService::CloseSpace(
     }
     TabListInterface* target_tabs =
         target ? TabListInterface::From(target) : nullptr;
-    base::ListValue folder_tabs;
     for (std::unique_ptr<content::WebContents>& contents : kept) {
       if (!target_tabs) {
         continue;
@@ -1793,25 +1793,25 @@ void DaoAgentSpaceService::CloseSpace(
                                .Set("title", title));
       }
     }
-    // Results gather in one sidebar folder instead of mixing with the
-    // user's tabs.
-    if (!folder_tabs.empty()) {
-      GetFolderFileTaskRunner()->PostTaskAndReplyWithResult(
-          FROM_HERE,
-          base::BindOnce(
-              &AddTabsToFolderFile,
-              profile_->GetPath().AppendASCII("dao_folders.json"),
-              std::string(kResultsFolderId),
-              l10n_util::GetStringUTF8(IDS_DAO_AGENT_SPACE_RESULTS_FOLDER),
-              std::move(folder_tabs)),
-          base::BindOnce(
-              [](base::WeakPtr<Profile> profile, bool updated) {
-                if (updated && profile) {
-                  DaoSidebarUIHandler::NotifyFolderDataChanged(profile.get());
-                }
-              },
-              profile_->GetWeakPtr()));
-    }
+  }
+  if (state == DaoAgentSpaceState::kFinished) {
+    // Bring existing results back to the top even if this task kept no tabs.
+    GetFolderFileTaskRunner()->PostTaskAndReplyWithResult(
+        FROM_HERE,
+        base::BindOnce(
+            &AddTabsToFolderFile,
+            profile_->GetPath().AppendASCII("dao_folders.json"),
+            std::string(kResultsFolderId),
+            l10n_util::GetStringUTF8(IDS_DAO_AGENT_SPACE_RESULTS_FOLDER),
+            std::move(folder_tabs)),
+        base::BindOnce(
+            [](base::WeakPtr<Profile> profile, bool folder_at_top) {
+              if (folder_at_top && profile) {
+                DaoSidebarUIHandler::NotifyFolderDataChanged(profile.get(),
+                                                            kResultsFolderId);
+              }
+            },
+            profile_->GetWeakPtr()));
   }
   PruneClosedRecords();
   SaveHistory();

@@ -46,8 +46,9 @@ std::optional<std::string> UpdateFolderFileReturningJson(
     const std::string& base_json,
     const std::string& json);
 
-// Moves `tabs` (tab items with tabId, url and title) into the folder
-// `folder_id` in the latest file, creating it at the top as `folder_name`.
+// Moves `folder_id` to the top and appends `tabs` (tabId, url and title).
+// Creates the folder as `folder_name` only when there are tabs to add.
+// Returns true if the folder is now first, including when already there.
 bool AddTabsToFolderFile(const base::FilePath& path,
                          const std::string& folder_id,
                          const std::string& folder_name,

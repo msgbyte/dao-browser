@@ -338,7 +338,7 @@ export class FolderModel {
    * tabs that session restore has not delivered yet. Persisted tab IDs survive
    * restart; only session-restored tabs can match legacy refs by URL.
    */
-  reconcile(actualTabs: TabData[]): void {
+  reconcile(actualTabs: TabData[], topFolderId?: string): void {
     const {consume, remaining} =
         createTabRefMatchPool(this.items_, actualTabs);
 
@@ -376,7 +376,11 @@ export class FolderModel {
       let inserted = false;
 
       if (actualIdx === 0) {
-        newItems.unshift(this.toTabRef_(tab));
+        // Keep a just-promoted folder above this window's unsaved tabs only
+        // if it is still first in the latest snapshot.
+        const first = newItems[0];
+        const afterFolder = first?.type === 'folder' && first.id === topFolderId;
+        newItems.splice(afterFolder ? 1 : 0, 0, this.toTabRef_(tab));
         inserted = true;
       } else if (actualIdx > 0) {
         const pred = actualTabs[actualIdx - 1]!;

@@ -895,7 +895,9 @@ void DaoSidebarUIHandler::SetBrowser(BrowserWindowInterface* browser) {
 }
 
 // static
-void DaoSidebarUIHandler::NotifyFolderDataChanged(Profile* profile) {
+void DaoSidebarUIHandler::NotifyFolderDataChanged(
+    Profile* profile,
+    const std::string& top_folder_id) {
   DaoFolderSettingsHandler::NotifyFolderDataChanged(profile);
   auto state_it = GetPinnedItemsProfileStates().find(profile);
   if (state_it == GetPinnedItemsProfileStates().end()) {
@@ -903,7 +905,8 @@ void DaoSidebarUIHandler::NotifyFolderDataChanged(Profile* profile) {
   }
   for (DaoSidebarUIHandler* handler : state_it->second.handlers) {
     if (handler->IsJavascriptAllowed()) {
-      handler->FireWebUIListener("folderDataChanged");
+      handler->FireWebUIListener("folderDataChanged",
+                                 base::Value(top_folder_id));
     }
   }
 }

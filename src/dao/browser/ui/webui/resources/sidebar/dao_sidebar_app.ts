@@ -460,8 +460,9 @@ export class DaoSidebarApp extends CrLitElement {
       }
     });
 
-    this.addSidebarListener_('folderDataChanged', () => {
-      void this.reloadFolders_();
+    this.addSidebarListener_('folderDataChanged', topFolderId => {
+      void this.reloadFolders_(
+          typeof topFolderId === 'string' ? topFolderId : undefined);
     });
 
     this.addSidebarListener_(
@@ -550,7 +551,7 @@ export class DaoSidebarApp extends CrLitElement {
     await this.reloadFolders_();
   }
 
-  private async reloadFolders_() {
+  private async reloadFolders_(topFolderId?: string) {
     const generation = ++this.folderLoadGeneration_;
     try {
       const json = await loadFolders();
@@ -559,7 +560,7 @@ export class DaoSidebarApp extends CrLitElement {
       if (json && !model.loadFromJson(json)) return false;
       this.folderBaseJson_ = json;
       this.folderModel_ = model;
-      this.folderModel_.reconcile(this.unpinnedTabs_);
+      this.folderModel_.reconcile(this.unpinnedTabs_, topFolderId);
       this.expandPendingActiveTabFolder_();
       this.foldersLoaded_ = true;
       this.folderModelVersion_++;

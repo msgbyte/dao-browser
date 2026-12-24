@@ -495,24 +495,30 @@ bool AddTabsToFolderFile(const base::FilePath& path,
     tab_ids.insert(*id);
   }
   auto drop_tabs = [&](base::ListValue& list) {
+    if (tab_ids.empty()) {
+      return;
+    }
     list.EraseIf([&](const base::Value& value) {
       const std::string* id = value.GetDict().FindString("tabId");
       return id && tab_ids.contains(*id);
     });
   };
   drop_tabs(*items);
-  base::ListValue* children = nullptr;
-  for (base::Value& item : *items) {
-    base::DictValue& dict = item.GetDict();
+  auto folder = items->end();
+  for (auto it = items->begin(); it != items->end(); ++it) {
+    base::DictValue& dict = it->GetDict();
     if (*dict.FindString("type") != "folder") {
       continue;
     }
     drop_tabs(*dict.FindList("children"));
     if (*dict.FindString("id") == folder_id) {
-      children = dict.FindList("children");
+      folder = it;
     }
   }
-  if (!children) {
+  if (folder == items->end()) {
+    if (tabs.empty()) {
+      return false;
+    }
     items->Insert(items->begin(),
                   base::Value(base::DictValue()
                                   .Set("type", "folder")
@@ -520,8 +526,13 @@ bool AddTabsToFolderFile(const base::FilePath& path,
                                   .Set("name", folder_name)
                                   .Set("collapsed", false)
                                   .Set("children", base::ListValue())));
-    children = items->front().GetDict().FindList("children");
+  } else if (folder != items->begin()) {
+    std::rotate(items->begin(), folder, folder + 1);
+  } else if (tabs.empty()) {
+    // A live sidebar may still have unsaved tabs above this folder.
+    return true;
   }
+  base::ListValue* children = items->front().GetDict().FindList("children");
   for (const base::Value& tab : tabs) {
     base::DictValue item = tab.GetDict().Clone();
     item.Set("type", "tab");
