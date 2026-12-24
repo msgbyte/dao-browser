@@ -9,6 +9,7 @@
 - After you restart Dao, a completed AI task's saved page list still includes extra tabs you opened while in control.
 - Long AI task lists now scroll separately so you can still see your browser tabs in the sidebar.
 - The command bar no longer suggests switching to tabs in Dao Lite tasks. You can still open the same pages from bookmarks or history.
+- When an AI task finishes, the “AI results” folder moves back to the top of the sidebar’s tab list.
 
 ### [1.0.153] - 2026-12-22
 
