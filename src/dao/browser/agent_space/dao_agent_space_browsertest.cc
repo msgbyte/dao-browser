@@ -22,6 +22,7 @@
 #include "base/test/run_until.h"
 #include "base/test/test_future.h"
 #include "base/test/values_test_util.h"
+#include "base/threading/thread_restrictions.h"
 #include "base/values.h"
 #include "build/build_config.h"
 #include "chrome/browser/autocomplete/tab_matcher_desktop.h"
@@ -66,6 +67,7 @@
 #include "dao/browser/ui/views/dao_agent_cursor_view.h"
 #include "dao/browser/ui/views/dao_command_bar_view.h"
 #include "dao/browser/ui/views/dao_tab_identity.h"
+#include "dao/browser/ui/webui/dao_sidebar_ui.h"
 #include "net/dns/mock_host_resolver.h"
 #include "services/network/test/test_utils.h"
 #include "testing/gtest/include/gtest/gtest.h"
@@ -1172,6 +1174,37 @@ IN_PROC_BROWSER_TEST_F(DaoAgentSpaceBrowserTest, FinishKeepsChosenTabs) {
   DaoBrowserToolResult after =
       Call("get_page_info", base::DictValue().Set("space_id", space_id));
   EXPECT_EQ("SPACE_CLOSED", ErrorCode(after));
+}
+
+IN_PROC_BROWSER_TEST_F(DaoAgentSpaceBrowserTest,
+                       FinishWithoutKeptTabsPromotesExistingResults) {
+  base::ScopedAllowBlockingForTesting allow_blocking;
+  auto* profile = browser()->GetProfile();
+  constexpr char kFolders[] =
+      R"({"version":1,"items":[)"
+      R"({"type":"folder","id":"work","name":"Work","collapsed":false,"children":[]},)"
+      R"({"type":"folder","id":"dao-agent-results","name":"Saved","collapsed":true,"children":[]}]})";
+  ASSERT_TRUE(DaoSidebarUIHandler::UpdateFolderData(profile, "", kFolders));
+
+  for (bool finish : {false, true}) {
+    const std::string id = CreateSpace(GURL("about:blank"));
+    if (finish) {
+      auto result = Call("finish_space", base::DictValue()
+                                             .Set("space_id", id)
+                                             .Set("keep", base::ListValue()));
+      ASSERT_FALSE(result.error) << result.error->message;
+    } else {
+      ASSERT_TRUE(service_->Stop(id));
+    }
+    DaoSidebarUIHandler::WaitForFolderFileTasksForTesting();
+    auto saved = DaoSidebarUIHandler::ReadFolderData(profile);
+    ASSERT_TRUE(saved);
+    const auto data = base::test::ParseJsonDict(*saved);
+    const auto& items = *data.FindList("items");
+    ASSERT_FALSE(items.empty());
+    EXPECT_EQ(finish ? "dao-agent-results" : "work",
+              *items.front().GetDict().FindString("id"));
+  }
 }
 
 IN_PROC_BROWSER_TEST_F(DaoAgentSpaceBrowserTest,

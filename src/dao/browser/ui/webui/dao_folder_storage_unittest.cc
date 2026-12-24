@@ -77,6 +77,58 @@ TEST(DaoFolderStorageTest, AddsTabsToANewTopFolderAndMovesExistingOnes) {
   EXPECT_TRUE(items[1].GetDict().FindList("children")->empty());
 }
 
+TEST(DaoFolderStorageTest, PromotesExistingFolderAndPreservesOtherItems) {
+  base::ScopedTempDir temp;
+  ASSERT_TRUE(temp.CreateUniqueTempDir());
+  const auto path = temp.GetPath().AppendASCII("folders.json");
+  constexpr char kInitial[] =
+      R"({"version":1,"items":[)"
+      R"({"type":"tab","tabId":"loose","url":"https://a.example/","title":"A"},)"
+      R"({"type":"folder","id":"work","name":"Work","collapsed":false,"children":[]},)"
+      R"({"type":"folder","id":"results","name":"Saved","collapsed":true,"children":[)"
+      R"({"type":"tab","tabId":"old","url":"https://b.example/","title":"B"}]},)"
+      R"({"type":"tab","tabId":"last","url":"https://c.example/","title":"C"}]})";
+  ASSERT_TRUE(base::WriteFile(path, kInitial));
+  base::ListValue tabs;
+  tabs.Append(base::DictValue()
+                  .Set("tabId", "new")
+                  .Set("url", "https://new.example/")
+                  .Set("title", "New"));
+  ASSERT_TRUE(AddTabsToFolderFile(path, "results", "AI results", tabs));
+
+  auto saved = ReadFolderFile(path);
+  ASSERT_TRUE(saved);
+  auto data = base::JSONReader::ReadDict(*saved, base::JSON_PARSE_RFC);
+  ASSERT_TRUE(data);
+  const auto& items = *data->FindList("items");
+  ASSERT_EQ(4u, items.size());
+  const auto& folder = items[0].GetDict();
+  EXPECT_EQ("results", *folder.FindString("id"));
+  EXPECT_EQ("Saved", *folder.FindString("name"));
+  EXPECT_EQ(true, folder.FindBool("collapsed"));
+  const auto& children = *folder.FindList("children");
+  ASSERT_EQ(2u, children.size());
+  EXPECT_EQ("old", *children[0].GetDict().FindString("tabId"));
+  EXPECT_EQ("new", *children[1].GetDict().FindString("tabId"));
+  EXPECT_EQ("loose", *items[1].GetDict().FindString("tabId"));
+  EXPECT_EQ("work", *items[2].GetDict().FindString("id"));
+  EXPECT_EQ("last", *items[3].GetDict().FindString("tabId"));
+}
+
+TEST(DaoFolderStorageTest, EmptyTabListDoesNotCreateOrRewriteTopFolder) {
+  base::ScopedTempDir temp;
+  ASSERT_TRUE(temp.CreateUniqueTempDir());
+  const auto path = temp.GetPath().AppendASCII("folders.json");
+  EXPECT_FALSE(AddTabsToFolderFile(path, "a", "A", base::ListValue()));
+  EXPECT_FALSE(base::PathExists(path));
+  ASSERT_TRUE(base::WriteFile(path, kFolders));
+  EXPECT_FALSE(AddTabsToFolderFile(path, "b", "B", base::ListValue()));
+  EXPECT_TRUE(AddTabsToFolderFile(path, "a", "A", base::ListValue()));
+  std::string disk;
+  ASSERT_TRUE(base::ReadFileToString(path, &disk));
+  EXPECT_EQ(kFolders, disk);
+}
+
 TEST(DaoFolderStorageTest, StaleWindowSavePreservesOtherFolders) {
   auto merged = MergeFolderData("", kOtherFolders, kFolders);
   ASSERT_TRUE(merged);

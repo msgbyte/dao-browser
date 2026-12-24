@@ -787,6 +787,54 @@ describe('dao-sidebar-app', () => {
     expect(el.autoScrollToken_).toBe(1);
   });
 
+  it.each([false, true])(
+      'promotes AI results without saving window tabs (empty folder: %s)',
+      async empty => {
+        const {el, send} = await loadApp();
+        const app = el as SidebarAppInternals;
+        const fire = (window as unknown as {
+          cr: {webUIListenerCallback: (event: string, ...args: unknown[]) => void};
+        }).cr.webUIListenerCallback;
+        const result = tab({tabId: 'kept', index: 1});
+        const folder = {
+          type: 'folder', id: 'dao-agent-results', name: 'Saved', collapsed: true,
+          children: empty ? [] : [
+            {type: 'tab', tabId: result.tabId, url: result.url, title: result.title},
+          ],
+        };
+        const stored = JSON.stringify({version: 1, items: [folder]});
+        const load = async (json: string) => {
+          const callback = send.mock.calls
+              .filter(call => call[0] === 'loadFolders').at(-1)![1][0];
+          fire(callback, json);
+          await Promise.resolve();
+          await app.updateComplete;
+        };
+        // A second task window can receive this notification with its own tabs.
+        const tabs = empty ? [tab()] : [tab(), result];
+        fireSidebarStateChanged(sidebarState({unpinnedTabs: tabs}));
+        await load(stored);
+        expect(app.folderModel_.getOrderedItems()[0])
+            .toMatchObject({tabId: 'tab-1'});
+        expect(didSendNative(send, 'saveFolders')).toBe(false);
+
+        fire('folderDataChanged', folder.id);
+        await load(stored);
+        expect(app.folderModel_.getOrderedItems()).toEqual([
+          folder, expect.objectContaining({tabId: 'tab-1'}),
+        ]);
+        expect(didSendNative(send, 'saveFolders')).toBe(false);
+
+        // A later manual reorder takes precedence over a delayed notification.
+        fire('folderDataChanged', folder.id);
+        await load(JSON.stringify({version: 1, items: [
+          {type: 'folder', id: 'work', name: 'Work', collapsed: false, children: []},
+          folder,
+        ]}));
+        expect(app.folderModel_.getFolders()[0]!.id).toBe('work');
+        expect(didSendNative(send, 'saveFolders')).toBe(false);
+      });
+
   it('does not save on load and ignores a stale reload after a local edit', async () => {
     const {el, send} = await loadApp();
     const app = el as SidebarAppInternals;
