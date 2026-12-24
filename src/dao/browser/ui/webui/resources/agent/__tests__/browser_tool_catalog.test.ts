@@ -52,15 +52,15 @@ describe('browser_tool_catalog', () => {
     await initializeBrowserToolCatalog();
 
     expect(injectedCatalog.getString).toHaveBeenCalledTimes(2);
-    expect(getBrowserToolDefinitions('mcp')).toHaveLength(44);
+    expect(getBrowserToolDefinitions('mcp')).toHaveLength(45);
   });
 
-  it('exposes exactly 44 browser tools to MCP', async () => {
+  it('exposes exactly 45 browser tools to MCP', async () => {
     await initializeBrowserToolCatalog();
     const names = getBrowserToolDefinitions('mcp').map(
         tool => tool.function.name);
 
-    expect(names).toHaveLength(44);
+    expect(names).toHaveLength(45);
     expect(names).not.toContain('resolve_element_context');
     expect([...names].sort()).toEqual([
       'agent_click',
@@ -105,12 +105,26 @@ describe('browser_tool_catalog', () => {
       'set_space_status',
       'switch_tab',
       'type_text',
+      'upload_files',
       'wait_for_element',
       'wait_for_network_response',
     ]);
     expect([...new Set(getCatalogEntries('mcp').map(entry => entry.group))]
                .sort())
         .toEqual(['devtools', 'page', 'space', 'tabs']);
+  });
+
+  it('limits file uploads to external agents and requires current refs', () => {
+    const tool = validateBrowserToolCatalog(loadCatalogResource()).tools.find(
+        entry => entry.name === 'upload_files');
+    expect(tool?.clients).toEqual(['mcp']);
+    expect(tool?.sideEffect).toBe('destructive');
+    expect(tool?.inputSchema.required).toEqual(
+        ['ref_id', 'document_id', 'snapshot_id']);
+    expect(tool?.inputSchema.properties).toMatchObject({
+      files: {type: 'array', items: {required: ['name']}},
+      paths: {type: 'array', items: {type: 'string'}},
+    });
   });
 
   it('keeps page approval MCP-only and requires a reason', async () => {

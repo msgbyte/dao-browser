@@ -189,6 +189,11 @@ constexpr char kRuntimeSource[] = R"JS((() => {
       return this.call('fill_by_ref',
                        {...refArgs(match), text: String(text), label: options.label});
     }
+    upload(match, files, options = {}) {
+      const items = Array.isArray(files) ? files : [files];
+      const source = typeof items[0] === 'string' ? {paths: items} : {files: items};
+      return this.call('upload_files', {...refArgs(match), ...source, label: options.label});
+    }
     type(text, options = {}) {
       return this.call('type_text',
                        {text: String(text), clear: !!options.clear, label: options.label});

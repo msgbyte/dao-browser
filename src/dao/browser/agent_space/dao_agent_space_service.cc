@@ -1536,6 +1536,11 @@ void DaoAgentSpaceService::ExecuteInSpace(const DaoAgentSpaceClient& client,
   }
 
   call.request_id = internal_id;
+  if (call.name == "upload_files") {
+    call.upload_prompt = DaoMcpService::Get()->CreateUploadPrompt(
+        profile_, {.name = client.label},
+        base::BindRepeating(&HasAuthorization, client));
+  }
   space->executor()->Execute(
       space->session(), client.type, std::move(call),
       base::BindOnce(&DaoAgentSpaceService::OnSpaceToolComplete,

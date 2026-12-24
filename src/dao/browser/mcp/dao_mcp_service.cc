@@ -973,6 +973,54 @@ void DaoMcpService::SetApprovalDelegate(DaoMcpApprovalDelegate* delegate) {
   approval_delegate_ = delegate;
 }
 
+DaoBrowserToolCall::UploadPrompt DaoMcpService::CreateUploadPrompt(
+    Profile* profile,
+    DaoMcpClientInfo client,
+    base::RepeatingCallback<bool()> authorized) {
+  if (!profile) {
+    return {};
+  }
+  return base::BindOnce(
+      [](base::WeakPtr<DaoMcpService> service, base::WeakPtr<Profile> profile,
+         DaoMcpClientInfo client, base::RepeatingCallback<bool()> authorized,
+         const std::string& origin, const base::ListValue& paths,
+         base::OnceCallback<void(bool)> decision) -> base::ScopedClosureRunner {
+        DaoMcpApprovalRequest request(std::move(client), "", base::Time::Now());
+        auto& upload = request.file_upload.emplace();
+        upload.origin = origin;
+        for (const auto& path : paths) {
+          upload.paths.push_back(path.GetString());
+        }
+        BrowserWindowInterface* browser =
+            EnsureRegularBrowserForProfile(profile.get());
+        if (!browser || !service || !service->approval_delegate_ ||
+            decision.IsCancelled() || (authorized && !authorized.Run())) {
+          std::move(decision).Run(false);
+          return {};
+        }
+        const std::string id =
+            "upload/" + base::Uuid::GenerateRandomV4().AsLowercaseString();
+        service->approval_delegate_->RequestApproval(
+            request, browser, id,
+            base::BindOnce(
+                [](base::RepeatingCallback<bool()> authorized,
+                   base::OnceCallback<void(bool)> decision, bool allowed) {
+                  std::move(decision).Run(allowed &&
+                                          (!authorized || authorized.Run()));
+                },
+                std::move(authorized), std::move(decision)));
+        return base::ScopedClosureRunner(base::BindOnce(
+            [](base::WeakPtr<DaoMcpService> service, std::string id) {
+              if (service && service->approval_delegate_) {
+                service->approval_delegate_->CancelApproval(id);
+              }
+            },
+            service, id));
+      },
+      weak_factory_.GetWeakPtr(), profile->GetWeakPtr(), std::move(client),
+      std::move(authorized));
+}
+
 void DaoMcpService::SetTimeoutsForTesting(base::TimeDelta hello_timeout,
                                           base::TimeDelta approval_timeout) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
@@ -3357,6 +3405,10 @@ void DaoMcpService::DispatchToolCall(ConnectionState& connection,
   PrefService* prefs =
       profile ? profile->GetOriginalProfile()->GetPrefs() : nullptr;
   const std::string tool_name = pending.call.name;
+  if (tool_name == "upload_files" && connection.client_info) {
+    pending.call.upload_prompt =
+        CreateUploadPrompt(profile, *connection.client_info);
+  }
   if (context->second->tool_executor->Execute(
           context->second->session.get(), DaoToolClient::kMcp,
           std::move(pending.call),
@@ -3538,6 +3590,12 @@ base::CallbackListSubscription DaoMcpService::AddObserver(
   return {};
 }
 void DaoMcpService::SetApprovalDelegate(DaoMcpApprovalDelegate* delegate) {}
+DaoBrowserToolCall::UploadPrompt DaoMcpService::CreateUploadPrompt(
+    Profile*,
+    DaoMcpClientInfo,
+    base::RepeatingCallback<bool()>) {
+  return {};
+}
 
 #endif
 

@@ -177,9 +177,13 @@ class DaoMcpCatalogTest : public testing::Test {
   bool owns_resource_bundle_ = false;
 };
 
-TEST_F(DaoMcpCatalogTest, ExposesExactlyFortyFourToolsToMcp) {
+TEST_F(DaoMcpCatalogTest, ExposesExactlyFortyFiveToolsToMcp) {
   const auto tools = DaoBrowserToolCatalog::Get()->List(DaoToolClient::kMcp);
-  EXPECT_EQ(44u, tools.size());
+  EXPECT_EQ(45u, tools.size());
+  EXPECT_NE(nullptr, DaoBrowserToolCatalog::Get()->Find("upload_files",
+                                                        DaoToolClient::kMcp));
+  EXPECT_EQ(nullptr, DaoBrowserToolCatalog::Get()->Find(
+                         "upload_files", DaoToolClient::kDaoAgent));
   EXPECT_EQ(nullptr, DaoBrowserToolCatalog::Get()->Find(
                          "resolve_element_context", DaoToolClient::kMcp));
   EXPECT_NE(nullptr, DaoBrowserToolCatalog::Get()->Find(

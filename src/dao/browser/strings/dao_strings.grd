@@ -651,6 +651,18 @@
       <message name="IDS_DAO_MCP_APPROVAL_SITE_SKILLS_ALLOW" desc="Button allowing one read of saved site instructions without browser control.">
         Allow reading
       </message>
+      <message name="IDS_DAO_UPLOAD_TITLE" desc="One-time approval to let an AI agent attach local files to a web page.">
+        Share files with this site?
+      </message>
+      <message name="IDS_DAO_UPLOAD_ALLOW" desc="Approve one file selection for the displayed website.">
+        Share files
+      </message>
+      <message name="IDS_DAO_UPLOAD_WARNING" desc="The receiving origin and the agent can access the files as soon as the user confirms.">
+        <ph name="SITE">$1<ex>https://example.com</ex></ph> and the AI can read these files immediately, even before you submit the form.
+      </message>
+      <message name="IDS_DAO_UPLOAD_FILES" desc="Label for the list of absolute file paths in an upload confirmation.">
+        Files to share (<ph name="COUNT">$1<ex>2</ex></ph>)
+      </message>
       <message name="IDS_DAO_MCP_APPROVAL_SAVE_SKILL_TITLE" desc="Title when a local agent requests saving persistent skill instructions.">
         Save instructions for future tasks?
       </message>

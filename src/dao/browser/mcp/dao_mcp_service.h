@@ -112,6 +112,11 @@ struct DaoMcpApprovalRequest {
   };
   // Confirms exactly this write; never covered by page or background grants.
   std::optional<SkillSave> skill_save;
+  struct FileUpload {
+    std::string origin;
+    std::vector<std::string> paths;
+  };
+  std::optional<FileUpload> file_upload;
 };
 
 struct DaoMcpServiceStatus {
@@ -182,6 +187,11 @@ class DaoMcpService {
   void RevokeTab(std::string_view connection_id, std::string_view tab_id);
   base::CallbackListSubscription AddObserver(StatusObserver observer);
   void SetApprovalDelegate(DaoMcpApprovalDelegate* delegate);
+  // One decision per upload, independent of page and background permissions.
+  DaoBrowserToolCall::UploadPrompt CreateUploadPrompt(
+      Profile* profile,
+      DaoMcpClientInfo client,
+      base::RepeatingCallback<bool()> authorized = {});
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
   void SetTimeoutsForTesting(base::TimeDelta hello_timeout,
                              base::TimeDelta approval_timeout);

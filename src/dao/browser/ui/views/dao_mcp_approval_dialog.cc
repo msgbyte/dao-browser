@@ -14,6 +14,7 @@
 #include "base/i18n/rtl.h"
 #include "base/i18n/time_formatting.h"
 #include "base/no_destructor.h"
+#include "base/strings/string_number_conversions.h"
 #include "base/strings/string_util.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/bind_post_task.h"
@@ -343,7 +344,9 @@ DaoMcpApprovalDialog::DaoMcpApprovalDialog(
     explicit_tab_id_ = request.tab_target->tab_id;
   }
   int title_id = IDS_DAO_MCP_APPROVAL_TITLE;
-  if (request.skill_save) {
+  if (request.file_upload) {
+    title_id = IDS_DAO_UPLOAD_TITLE;
+  } else if (request.skill_save) {
     title_id = IDS_DAO_MCP_APPROVAL_SAVE_SKILL_TITLE;
   } else if (request.site_skills_host) {
     title_id = IDS_DAO_MCP_APPROVAL_SITE_SKILLS_TITLE;
@@ -360,15 +363,14 @@ DaoMcpApprovalDialog::DaoMcpApprovalDialog(
   SetOwnedByWidget(OwnedByWidgetPassKey());
   SetButtons(static_cast<int>(ui::mojom::DialogButton::kOk) |
              static_cast<int>(ui::mojom::DialogButton::kCancel));
-  SetButtonLabel(ui::mojom::DialogButton::kOk,
-                 l10n_util::GetStringUTF16(
-                     request.skill_save
-                         ? IDS_DAO_MCP_APPROVAL_SAVE_SKILL_ALLOW
-                     : request.site_skills_host
-                         ? IDS_DAO_MCP_APPROVAL_SITE_SKILLS_ALLOW
-                     : request.background_space
-                         ? IDS_DAO_MCP_APPROVAL_SPACE_ALLOW_ONE_HOUR
-                         : IDS_DAO_MCP_APPROVAL_ALLOW));
+  SetButtonLabel(
+      ui::mojom::DialogButton::kOk,
+      l10n_util::GetStringUTF16(
+          request.file_upload        ? IDS_DAO_UPLOAD_ALLOW
+          : request.skill_save       ? IDS_DAO_MCP_APPROVAL_SAVE_SKILL_ALLOW
+          : request.site_skills_host ? IDS_DAO_MCP_APPROVAL_SITE_SKILLS_ALLOW
+          : request.background_space ? IDS_DAO_MCP_APPROVAL_SPACE_ALLOW_ONE_HOUR
+                                     : IDS_DAO_MCP_APPROVAL_ALLOW));
   SetButtonLabel(ui::mojom::DialogButton::kCancel,
                  l10n_util::GetStringUTF16(IDS_DAO_MCP_APPROVAL_DENY));
   SetButtonStyle(ui::mojom::DialogButton::kOk,
@@ -522,7 +524,7 @@ std::unique_ptr<views::View> DaoMcpApprovalDialog::BuildContents(
           base::TimeFormatShortDateAndTimeWithTimeZone(request.requested_at)),
       TextSecondary(), true));
   if (!request.background_space && !request.site_skills_host &&
-      !request.skill_save) {
+      !request.file_upload && !request.skill_save) {
     std::u16string window_title = browser
                                       ? WindowMetadataController::From(browser)
                                             ->GetWindowTitleForCurrentTab(false)
@@ -624,36 +626,63 @@ std::unique_ptr<views::View> DaoMcpApprovalDialog::BuildContents(
         base::Unretained(scroll)));
   }
 
-  auto* reason_scroll =
-      summary->AddChildView(std::make_unique<views::ScrollView>());
-  reason_scroll->SetHorizontalScrollBarMode(
-      views::ScrollView::ScrollBarMode::kDisabled);
-  reason_scroll->ClipHeightTo(0, 120);
-  reason_scroll
-      ->SetContents(CreateLabel(
-          l10n_util::GetStringFUTF16(IDS_DAO_MCP_APPROVAL_REASON,
-                                   SanitizeLabel(request.reason)),
-          TextPrimary(), true))
-      ->SetSubpixelRenderingEnabled(false);
-  summary->AddChildView(CreateLabel(
-      request.skill_save
-          ? (request.skill_save->host.empty()
-                 ? l10n_util::GetStringUTF16(
-                       IDS_DAO_MCP_APPROVAL_SAVE_SKILL_GLOBAL)
-                 : l10n_util::GetStringFUTF16(
-                       IDS_DAO_MCP_APPROVAL_SAVE_SKILL_SITE,
-                       SanitizeLabel(request.skill_save->host)))
-      : request.site_skills_host
-          ? l10n_util::GetStringFUTF16(
-                IDS_DAO_MCP_APPROVAL_SITE_SKILLS_EXPLANATION,
-                SanitizeLabel(*request.site_skills_host))
-          : l10n_util::GetStringUTF16(
-                request.background_space ? IDS_DAO_MCP_APPROVAL_SPACE_EXPLANATION
-                : (request.tab_target || !request.tab_choices.empty())
-                    ? IDS_DAO_MCP_APPROVAL_TAB_EXPLANATION
-                    : IDS_DAO_MCP_APPROVAL_EXPLANATION),
-      TextSecondary(), true));
-
+  if (request.file_upload) {
+    const auto& upload = *request.file_upload;
+    summary->AddChildView(CreateLabel(
+        l10n_util::GetStringFUTF16(IDS_DAO_UPLOAD_WARNING,
+                                   base::UTF8ToUTF16(upload.origin)),
+        TextPrimary(), true));
+    summary->AddChildView(CreateLabel(
+        l10n_util::GetStringFUTF16(IDS_DAO_UPLOAD_FILES,
+                                   base::NumberToString16(upload.paths.size())),
+        TextSecondary(), false));
+    auto* scroll = summary->AddChildView(std::make_unique<views::ScrollView>());
+    scroll->SetHorizontalScrollBarMode(
+        views::ScrollView::ScrollBarMode::kDisabled);
+    scroll->ClipHeightTo(0, 180);
+    auto paths = std::make_unique<views::View>();
+    paths->SetLayoutManager(std::make_unique<views::BoxLayout>(
+        views::BoxLayout::Orientation::kVertical, gfx::Insets(),
+        kDetailSpacing));
+    for (const auto& path : upload.paths) {
+      auto label = CreateLabel(base::UTF8ToUTF16(path), TextPrimary(), true);
+      label->SetElideBehavior(gfx::NO_ELIDE);
+      label->SetSelectable(true);
+      paths->AddChildView(std::move(label));
+    }
+    scroll->SetContents(std::move(paths));
+  } else {
+    auto* reason_scroll =
+        summary->AddChildView(std::make_unique<views::ScrollView>());
+    reason_scroll->SetHorizontalScrollBarMode(
+        views::ScrollView::ScrollBarMode::kDisabled);
+    reason_scroll->ClipHeightTo(0, 120);
+    reason_scroll
+        ->SetContents(CreateLabel(
+            l10n_util::GetStringFUTF16(IDS_DAO_MCP_APPROVAL_REASON,
+                                       SanitizeLabel(request.reason)),
+            TextPrimary(), true))
+        ->SetSubpixelRenderingEnabled(false);
+    summary->AddChildView(CreateLabel(
+        request.skill_save
+            ? (request.skill_save->host.empty()
+                   ? l10n_util::GetStringUTF16(
+                         IDS_DAO_MCP_APPROVAL_SAVE_SKILL_GLOBAL)
+                   : l10n_util::GetStringFUTF16(
+                         IDS_DAO_MCP_APPROVAL_SAVE_SKILL_SITE,
+                         SanitizeLabel(request.skill_save->host)))
+        : request.site_skills_host
+            ? l10n_util::GetStringFUTF16(
+                  IDS_DAO_MCP_APPROVAL_SITE_SKILLS_EXPLANATION,
+                  SanitizeLabel(*request.site_skills_host))
+            : l10n_util::GetStringUTF16(
+                  request.background_space
+                      ? IDS_DAO_MCP_APPROVAL_SPACE_EXPLANATION
+                  : (request.tab_target || !request.tab_choices.empty())
+                      ? IDS_DAO_MCP_APPROVAL_TAB_EXPLANATION
+                      : IDS_DAO_MCP_APPROVAL_EXPLANATION),
+        TextSecondary(), true));
+  }
   if (request.skill_save) {
     const auto& save = *request.skill_save;
     const std::string destination =

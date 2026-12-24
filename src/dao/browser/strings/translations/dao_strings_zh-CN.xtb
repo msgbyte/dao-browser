@@ -1,6 +1,10 @@
 <?xml version="1.0" ?>
 <!DOCTYPE translationbundle>
 <translationbundle lang="zh-CN">
+<translation id="2250621415835664117">要与这个网站分享文件吗？</translation>
+<translation id="1194066116395974112">分享文件</translation>
+<translation id="4606272187171582224">确认后，<ph name="SITE"/> 和 AI 就能立即读取这些文件，即使你还没有提交表单。</translation>
+<translation id="8767536982413297938">将分享的文件（<ph name="COUNT"/> 个）</translation>
 <translation id="6471448909042520001">始终高性能</translation>
 <translation id="3418004099146575012">标签页：<ph name="COUNT"/></translation>
 <translation id="8607430533044191229">Codex：$dao-home 创建一个个人仪表盘。Claude Code：/dao-home 创建一个个人仪表盘。</translation>
