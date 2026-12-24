@@ -4,6 +4,7 @@
 
 ### [Unreleased] Unreleased
 
+- Clarified the prompt guidance for reading saved site instructions so local AI tools explain why they need existing site skills instead of giving a generic site-access reason.
 - Page QR codes now use a smaller, sharper site icon and hide it on dense codes for easier scanning. Copied QR images are now 480 × 480 pixels.
 - You can now run up to 8 background AI tasks at once per profile. Each task can open up to 10 tabs.
 - After you restart Dao, a completed AI task's saved page list still includes extra tabs you opened while in control.
