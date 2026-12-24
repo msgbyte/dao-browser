@@ -1600,7 +1600,16 @@ void DaoMcpService::HandleToolsList(ConnectionState& connection,
     reason->Set("type", "string");
     reason->Set("minLength", 1);
     reason->Set("maxLength", 1024);
-    if (definition->name != "request_user_help") {
+    if (definition->name == "get_site_skills") {
+      reason->Set(
+          "description",
+          "Required on every direct get_site_skills call. Explain specifically "
+          "why you need to read existing saved skills for this site, rather "
+          "than generically describing browsing or fetching site information, "
+          "which is confusing in the permission dialog. Dao shows this reason "
+          "in the site-skills read consent dialog. Use non-blank text within "
+          "1024 UTF-8 bytes.");
+    } else if (definition->name != "request_user_help") {
       reason->Set(
           "description",
           "Required on the first tool call and every "

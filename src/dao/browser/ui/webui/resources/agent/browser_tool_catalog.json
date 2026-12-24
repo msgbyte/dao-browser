@@ -1387,7 +1387,7 @@
     },
     {
       "name": "get_site_skills",
-      "description": "Read saved operation notes matching a site's host or parent domain, such as where settings live or which steps a workflow needs. Use when these notes would help the task; they may contain private information. Each direct call requires a reason and separate consent for this one read, without granting page or Dao Lite control. The dao.siteSkills(url) script helper uses the script's existing Dao Lite consent.",
+      "description": "Read saved site skills and operation notes matching a site's host or parent domain, such as where settings live or which steps a workflow needs. Use when existing skills for that site would help the task; they may contain private information. Each direct call requires separate consent for this one read, without granting page or Dao Lite control. Write reason to specifically explain why you need to read existing saved skills for this site, rather than generically describing browsing or fetching site information, which is confusing in the permission dialog. The dao.siteSkills(url) script helper uses the script's existing Dao Lite consent.",
       "group": "space",
       "clients": [
         "mcp"
