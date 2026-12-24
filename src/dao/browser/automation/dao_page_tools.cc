@@ -13,15 +13,21 @@
 #include <utility>
 #include <vector>
 
+#include "base/base64.h"
 #include "base/cancelable_callback.h"
+#include "base/files/file.h"
+#include "base/files/file_util.h"
 #include "base/functional/callback_helpers.h"
 #include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
+#include "base/memory/raw_ref.h"
 #include "base/memory/ref_counted.h"
+#include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_split.h"
 #include "base/strings/string_util.h"
 #include "base/strings/utf_string_conversions.h"
+#include "base/task/thread_pool.h"
 #include "base/time/time.h"
 #include "base/timer/timer.h"
 #include "base/uuid.h"
@@ -33,15 +39,22 @@
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_observer.h"
 #include "dao/browser/ui/views/dao_tab_identity.h"
+#include "net/base/mime_util.h"
 #include "ui/events/event_constants.h"
 #include "ui/events/keycodes/dom/dom_code.h"
 #include "ui/events/keycodes/dom/keycode_converter.h"
 #include "ui/events/keycodes/keyboard_code_conversion.h"
 
+#if BUILDFLAG(IS_POSIX)
+#include <sys/stat.h>
+#endif
+
 namespace dao {
 namespace {
 
 constexpr size_t kMaxPageTextBytes = 512 * 1024;
+constexpr size_t kMaxUploadFiles = 20;
+constexpr size_t kMaxInlineUploadBytes = 4 * 1024 * 1024;
 constexpr int kMaxHighlightCleanupAttempts = 2;
 constexpr base::TimeDelta kHighlightCleanupTimeout = base::Seconds(2);
 constexpr base::TimeDelta kHighlightCleanupRetryDelay = base::Milliseconds(50);
@@ -224,6 +237,13 @@ constexpr char kHighlightInjectScript[] = R"js(
 // Shared by the snapshot and ref-action scripts so an observed element's
 // name, value, and sensitivity are judged identically by guarded actions.
 constexpr char kSnapshotHelpersScript[] = R"js(
+  function isFileInput(el) {
+    return el.tagName === 'INPUT' && el.type === 'file';
+  }
+  function isEnabled(el) {
+    return !el.disabled && el.getAttribute('aria-disabled') !== 'true' &&
+        !(isFileInput(el) && el.matches(':disabled'));
+  }
   function isEditingHost(el) {
     return !!el.isContentEditable && !el.parentElement?.isContentEditable;
   }
@@ -385,6 +405,7 @@ constexpr char kAccessibilityTreeScript[] = R"js(
   }
 
   function getRole(el) {
+    if (isFileInput(el)) return 'file';
     var role = el.getAttribute('role');
     if (role) return role;
     if (isEditingHost(el)) return 'textbox';
@@ -423,10 +444,6 @@ constexpr char kAccessibilityTreeScript[] = R"js(
     if (name.length > 80) name = name.substring(0, 77) + '...';
     name = name.replace(/[\n\r\t]+/g, ' ').trim();
     return name;
-  }
-
-  function isEnabled(el) {
-    return !el.disabled && el.getAttribute('aria-disabled') !== 'true';
   }
 
   if (filterMode === 'compact' && !query) {
@@ -547,6 +564,11 @@ constexpr char kAccessibilityTreeScript[] = R"js(
         enabled: isEnabled(el),
         editable: isWritableField(el)
       };
+      if (isFileInput(el)) {
+        item.accept = el.accept.slice(0, 500);
+        item.multiple = el.multiple;
+        item.directory = el.webkitdirectory;
+      }
       if (isTextField(el) && !sensitiveField(el)) {
         var value = fieldValue(el);
         item.value = value.slice(0, 2000);
@@ -569,7 +591,7 @@ constexpr char kAccessibilityTreeScript[] = R"js(
     if (tag === 'INPUT') {
       parts.push('type="' + (el.type || 'text') + '"');
       if (el.placeholder) parts.push('placeholder="' + el.placeholder + '"');
-      if (el.value) parts.push('value="' + el.value.substring(0,40) + '"');
+      if (el.value && !isFileInput(el)) parts.push('value="' + el.value.substring(0,40) + '"');
       if (el.checked) parts.push('checked');
       if (el.disabled) parts.push('disabled');
     }
@@ -759,6 +781,160 @@ DaoToolError InvalidArgument(std::string message) {
                           std::move(message));
 }
 
+// Keep paths out of page JavaScript. Pin the exact DOM object before the
+// prompt and check it again with Runtime.callFunctionOn before sharing.
+constexpr char kUploadInput[] = R"js(
+function(ref, snapshot, count, original) {
+  if (document.documentElement.getAttribute('data-dao-snapshot') !== snapshot)
+    return 'The page snapshot is stale.';
+  const matches = Array.from(document.querySelectorAll('[data-dao-ref]'))
+      .filter(el => el.getAttribute('data-dao-ref') === ref);
+  const el = matches[0];
+  if (matches.length !== 1 || (original && el !== original) ||
+      !(el instanceof HTMLInputElement) || el.type !== 'file' ||
+      !el.isConnected || el.ownerDocument !== document)
+    return 'The referenced file input is missing, ambiguous, or changed.';
+  if (el.matches(':disabled') || el.getAttribute('aria-disabled') === 'true')
+    return 'The file input is disabled.';
+  if (el.webkitdirectory) return 'Folder uploads are not supported.';
+  if (count > 1 && !el.multiple) return 'The file input accepts one file.';
+  return original ? true : el;
+}
+)js";
+
+constexpr char kSelectInlineFiles[] = R"js(
+(function(input, files) {
+  if (typeof input === 'string') return input;
+  const transfer = new DataTransfer();
+  for (const file of files) {
+    const bytes = Uint8Array.fromBase64(file.data);
+    transfer.items.add(new File([bytes], file.name, {type: file.type}));
+  }
+  input.files = transfer.files;
+  if (input.files.length !== files.length)
+    return 'The file input did not accept the selection.';
+  input.dispatchEvent(new Event('input', {bubbles: true, composed: true}));
+  input.dispatchEvent(new Event('change', {bubbles: true}));
+  return true;
+})
+)js";
+
+bool IsUploadName(std::string_view text) {
+  if (text.empty() || !base::IsStringUTF8(text)) {
+    return false;
+  }
+  // A path must be unambiguous in the native approval dialog.
+  for (char16_t c : base::UTF8ToUTF16(text)) {
+    if (c < 0x20 || (c >= 0x7f && c <= 0x9f) || (c >= 0x2028 && c <= 0x202e) ||
+        (c >= 0x2066 && c <= 0x2069)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+bool IsUploadPath(const base::Value& value) {
+  const auto* text = value.GetIfString();
+  if (!text || text->size() > 4096 || !IsUploadName(*text)) {
+    return false;
+  }
+  const auto path = base::FilePath::FromUTF8Unsafe(*text);
+#if BUILDFLAG(IS_WIN)
+  if (text->find(':', 2) != std::string::npos) {
+    return false;
+  }
+#endif
+  return path.IsAbsolute() && !path.IsNetwork() && !path.ReferencesParent() &&
+         !path.EndsWithSeparator();
+}
+
+// Serialize client-provided bytes only. Neither names nor data in this mode
+// are ever resolved against the local filesystem.
+std::optional<std::string> InlineUploadFiles(const base::ListValue& files) {
+  size_t remaining = kMaxInlineUploadBytes;
+  base::ListValue items;
+  for (const auto& value : files) {
+    const auto* file = value.GetIfDict();
+    const auto* name = file ? file->FindString("name") : nullptr;
+    if (!name || name->size() > 255 || !IsUploadName(*name) || *name == "." ||
+        *name == ".." || name->find_first_of("/\\:") != std::string::npos) {
+      return std::nullopt;
+    }
+    const auto* text = file->FindString("text");
+    const auto* encoded = file->FindString("base64");
+    if (!!text == !!encoded) {
+      return std::nullopt;
+    }
+    std::string data;
+    if (text) {
+      if (text->size() > remaining) {
+        return std::nullopt;
+      }
+      remaining -= text->size();
+      data = base::Base64Encode(*text);
+    } else {
+      std::string bytes;
+      if (encoded->size() > 4 * ((remaining + 2) / 3) ||
+          !base::Base64Decode(*encoded, &bytes) || bytes.size() > remaining) {
+        return std::nullopt;
+      }
+      remaining -= bytes.size();
+      data = *encoded;
+    }
+    std::string type;
+    if (const auto* mime = file->FindString("mime_type")) {
+      if (mime->size() > 255 || !base::IsStringASCII(*mime) ||
+          !IsUploadName(*mime)) {
+        return std::nullopt;
+      }
+      type = *mime;
+    } else if (!net::GetWellKnownMimeTypeFromFile(
+                   base::FilePath::FromUTF8Unsafe(*name), &type)) {
+      type = text ? "text/plain" : "application/octet-stream";
+    }
+    items.Append(base::DictValue()
+                     .Set("name", *name)
+                     .Set("type", type)
+                     .Set("data", std::move(data)));
+  }
+  return base::WriteJson(items);
+}
+
+// Only inspect the filesystem after approval. Do not follow a link to a
+// different file than the one shown to the user.
+bool CheckUploadFiles(const base::ListValue& paths) {
+  for (const auto& value : paths) {
+    auto path = base::FilePath::FromUTF8Unsafe(value.GetString())
+                    .NormalizePathSeparators();
+#if BUILDFLAG(IS_MAC)
+    // System aliases commonly used for temporary files on macOS.
+    if (path.value().starts_with("/tmp/") ||
+        path.value().starts_with("/var/")) {
+      path = base::FilePath("/private" + path.value());
+    }
+#endif
+    base::FilePath canonical;
+    if (!base::NormalizeFilePath(path, &canonical) || path != canonical) {
+      return false;
+    }
+#if BUILDFLAG(IS_POSIX)
+    base::stat_wrapper_t info;
+    if (base::File::Lstat(path, &info) != 0 || !S_ISREG(info.st_mode)) {
+      return false;
+    }
+#else
+    base::File::Info info;
+    if (!base::GetFileInfo(path, &info) || info.is_directory) {
+      return false;
+    }
+#endif
+    if (!base::PathIsReadable(path)) {
+      return false;
+    }
+  }
+  return true;
+}
+
 bool TruncatePageText(std::string* text) {
   if (text->size() <= kMaxPageTextBytes) {
     return false;
@@ -929,19 +1105,8 @@ struct DaoPageTools::Operation : public content::WebContentsObserver {
             TargetResolver target_resolver,
             base::DictValue arguments,
             ResultCallback callback,
-            base::WeakPtr<DaoPageTools> owner)
-      : content::WebContentsObserver(target),
-        request_id(std::move(request_id)),
-        name(std::move(name)),
-        target(target ? target->GetWeakPtr() : nullptr),
-        committed_origin(std::move(committed_origin)),
-        document_sequence_number(document_sequence_number),
-        target_resolver(std::move(target_resolver)),
-        arguments(std::move(arguments)),
-        callback(std::move(callback)),
-        owner(std::move(owner)) {}
-
-  ~Operation() override = default;
+            base::WeakPtr<DaoPageTools> owner);
+  ~Operation() override;
 
   void StopScriptObservation() {
     auto* frame = script_document.AsRenderFrameHostIfValid();
@@ -1006,7 +1171,264 @@ struct DaoPageTools::Operation : public content::WebContentsObserver {
   bool persistent_highlight_committed = false;
   std::string highlight_generation;
   base::WeakPtr<DaoPageTools> owner;
+  std::unique_ptr<Upload> upload;
 };
+
+// Owned by a single operation. Cancelling it invalidates both the user's
+// pending decision and the worker reply, even if a request id is reused.
+struct DaoPageTools::Upload {
+  Upload(Operation& operation, DaoBrowserToolCall::UploadPrompt prompt)
+      : op(operation), prompt(std::move(prompt)) {}
+
+  ~Upload() {
+    weak_factory.InvalidateWeakPtrs();
+    if (!group.empty() && op->owner &&
+        op->owner->devtools_client_->agent_host() == host) {
+      op->owner->devtools_client_->SendCommand(
+          "Runtime.releaseObjectGroup",
+          base::DictValue().Set("objectGroup", group), base::DoNothing());
+    }
+  }
+
+  void Start() {
+    const auto* paths = op->arguments.FindList("paths");
+    const auto* files = op->arguments.FindList("files");
+    if (!!files == !!paths) {
+      op->owner->FinishError(op->request_id,
+                             InvalidArgument("Provide either files or paths."));
+      return;
+    }
+    count = files ? files->size() : paths->size();
+    if (!count || count > kMaxUploadFiles ||
+        (paths && !std::ranges::all_of(*paths, IsUploadPath))) {
+      op->owner->FinishError(
+          op->request_id,
+          InvalidArgument("Provide 1 to 20 files. Local paths must be absolute "
+                          "without parent traversal."));
+      return;
+    }
+    if ((paths && !prompt) ||
+        !op->target->GetLastCommittedURL().SchemeIsHTTPOrHTTPS() ||
+        op->committed_origin.opaque()) {
+      Deny();
+      return;
+    }
+    host = op->owner->devtools_client_->agent_host();
+    if (files) {
+      SelectInline(*files);
+      return;
+    }
+    // Read native properties even if the page overrides them. The object id
+    // keeps the post-approval check in the same isolated world.
+    auto* frame = op->target->GetPrimaryMainFrame();
+    op->owner->SendCommand(
+        std::string(op->request_id), "Page.createIsolatedWorld",
+        base::DictValue()
+            .Set("frameId", frame->GetDevToolsFrameToken().ToString())
+            .Set("worldName", "dao-file-upload"),
+        base::BindOnce(&Upload::OnWorldCreated, weak_factory.GetWeakPtr()));
+  }
+
+  void OnWorldCreated(DaoDevToolsClient::CommandResult result) {
+    if (!result.has_value()) {
+      op->owner->FinishError(op->request_id, std::move(result).error());
+      return;
+    }
+    const auto* world = result->GetIfDict();
+    const auto context =
+        world ? world->FindInt("executionContextId") : std::nullopt;
+    if (!context) {
+      op->owner->FinishError(
+          op->request_id, InternalError("Could not inspect the file input."));
+      return;
+    }
+    group = "dao-upload-" + base::Uuid::GenerateRandomV4().AsLowercaseString();
+    op->owner->SendCommand(
+        std::string(op->request_id), "Runtime.evaluate",
+        base::DictValue()
+            .Set("contextId", *context)
+            .Set("expression", InputExpression(false))
+            .Set("objectGroup", group),
+        base::BindOnce(&Upload::OnInput, weak_factory.GetWeakPtr()));
+  }
+
+  std::string InputExpression(bool revalidate) const {
+    return base::StrCat(
+        {"(", kUploadInput, ")(",
+         QuoteForJavaScript(*op->arguments.FindString("ref_id")), ",",
+         QuoteForJavaScript(*op->arguments.FindString("snapshot_id")), ",",
+         base::NumberToString(count), revalidate ? ",this)" : ")"});
+  }
+
+  void SelectInline(const base::ListValue& files) {
+    const auto items = InlineUploadFiles(files);
+    if (!items) {
+      op->owner->FinishError(
+          op->request_id,
+          InvalidArgument(
+              "Each file needs a plain name and either text or valid base64. "
+              "The total size limit is 4 MiB."));
+      return;
+    }
+    const std::string id = op->request_id;
+    if (!op->owner->ValidateOperationTarget(id)) {
+      return;
+    }
+    // Use native DOM prototypes in an isolated world. Validate and assign
+    // in a single task, without a temporary file or a chooser.
+    const std::string script = base::StrCat(
+        {kSelectInlineFiles, "(", InputExpression(false), ",", *items, ")"});
+    op->target->GetPrimaryMainFrame()->ExecuteJavaScriptInIsolatedWorld(
+        base::UTF8ToUTF16(script),
+        base::BindOnce(&Upload::OnInlineSelected, weak_factory.GetWeakPtr()),
+        ISOLATED_WORLD_ID_CHROME_INTERNAL);
+  }
+
+  void OnInlineSelected(base::Value result) {
+    const std::string id = op->request_id;
+    if (!op->owner->ValidateOperationTarget(id)) {
+      return;
+    }
+    if (result.is_string()) {
+      op->owner->FinishError(id, InvalidArgument(result.GetString()));
+    } else if (!result.is_bool() || !result.GetBool()) {
+      op->owner->FinishError(id, InternalError("File selection failed."));
+    } else {
+      FinishSelection();
+    }
+  }
+
+  void Deny() {
+    op->owner->FinishError(
+        op->request_id,
+        MakeDaoToolError(
+            DaoToolErrorCode::kAuthorizationDenied,
+            "Sharing these files with this site was not approved."));
+  }
+
+  void OnInput(DaoDevToolsClient::CommandResult result) {
+    if (!result.has_value()) {
+      op->owner->FinishError(op->request_id, std::move(result).error());
+      return;
+    }
+    const auto* id =
+        result->is_dict()
+            ? result->GetDict().FindStringByDottedPath("result.objectId")
+            : nullptr;
+    if (!id || id->empty()) {
+      op->owner->FinishError(op->request_id,
+                             InvalidArgument(RemoteString(result).value_or(
+                                 "Expected a file input.")));
+      return;
+    }
+    object_id = *id;
+    auto weak = weak_factory.GetWeakPtr();
+    auto cancel = std::move(prompt).Run(
+        op->committed_origin.Serialize(), *op->arguments.FindList("paths"),
+        base::BindOnce(&Upload::OnDecision, weak));
+    // A missing approval window can deny the request synchronously.
+    if (weak) {
+      weak->cancel_prompt = std::move(cancel);
+    }
+  }
+
+  void OnDecision(bool approved) {
+    cancel_prompt.ReplaceClosure({});
+    if (!approved) {
+      Deny();
+      return;
+    }
+    base::ThreadPool::PostTaskAndReplyWithResult(
+        FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
+        base::BindOnce(&CheckUploadFiles,
+                       op->arguments.FindList("paths")->Clone()),
+        base::BindOnce(&Upload::OnFilesChecked, weak_factory.GetWeakPtr()));
+  }
+
+  void OnFilesChecked(bool valid) {
+    if (!valid) {
+      op->owner->FinishError(
+          op->request_id, InvalidArgument("Use readable regular files at their "
+                                          "actual paths, without links."));
+      return;
+    }
+    op->owner->SendCommand(
+        std::string(op->request_id), "Runtime.callFunctionOn",
+        base::DictValue()
+            .Set("objectId", object_id)
+            .Set("functionDeclaration",
+                 "function(){return " + InputExpression(true) + "}")
+            .Set("returnByValue", true),
+        base::BindOnce(&Upload::OnRevalidated, weak_factory.GetWeakPtr()));
+  }
+
+  void OnRevalidated(DaoDevToolsClient::CommandResult result) {
+    if (!result.has_value()) {
+      op->owner->FinishError(op->request_id, std::move(result).error());
+      return;
+    }
+    const auto* verified = RemoteValue(*result);
+    if (!verified || !verified->is_bool() || !verified->GetBool()) {
+      op->owner->FinishError(op->request_id,
+                             InvalidArgument(RemoteString(result).value_or(
+                                 "The file input changed.")));
+      return;
+    }
+    op->owner->SendCommand(
+        std::string(op->request_id), "DOM.setFileInputFiles",
+        base::DictValue()
+            .Set("objectId", object_id)
+            .Set("files", op->arguments.FindList("paths")->Clone()),
+        base::BindOnce(&Upload::OnSelected, weak_factory.GetWeakPtr()));
+  }
+
+  void OnSelected(DaoDevToolsClient::CommandResult result) {
+    if (!result.has_value()) {
+      op->owner->FinishError(op->request_id, std::move(result).error());
+      return;
+    }
+    FinishSelection();
+  }
+
+  void FinishSelection() {
+    op->owner->FinishSuccess(
+        op->request_id,
+        base::Value(base::DictValue()
+                        .Set("selected", true)
+                        .Set("count", static_cast<int>(count))));
+  }
+
+  const raw_ref<Operation> op;
+  DaoBrowserToolCall::UploadPrompt prompt;
+  base::ScopedClosureRunner cancel_prompt;
+  scoped_refptr<content::DevToolsAgentHost> host;
+  std::string group;
+  std::string object_id;
+  size_t count = 0;
+  base::WeakPtrFactory<Upload> weak_factory{this};
+};
+
+DaoPageTools::Operation::Operation(std::string request_id,
+                                   std::string name,
+                                   content::WebContents* target,
+                                   url::Origin committed_origin,
+                                   int64_t document_sequence_number,
+                                   TargetResolver target_resolver,
+                                   base::DictValue arguments,
+                                   ResultCallback callback,
+                                   base::WeakPtr<DaoPageTools> owner)
+    : content::WebContentsObserver(target),
+      request_id(std::move(request_id)),
+      name(std::move(name)),
+      target(target ? target->GetWeakPtr() : nullptr),
+      committed_origin(std::move(committed_origin)),
+      document_sequence_number(document_sequence_number),
+      target_resolver(std::move(target_resolver)),
+      arguments(std::move(arguments)),
+      callback(std::move(callback)),
+      owner(std::move(owner)) {}
+
+DaoPageTools::Operation::~Operation() = default;
 
 struct DaoPageTools::LockEntry {
   base::WeakPtr<content::WebContents> target;
@@ -1071,13 +1493,14 @@ void DaoPageTools::TrackCursorForTesting(content::WebContents* target) {
 }
 
 bool DaoPageTools::Handles(std::string_view name) {
-  constexpr std::array<std::string_view, 18> kNames = {
+  constexpr std::array<std::string_view, 19> kNames = {
       "get_page_info",     "get_page_html",      "get_accessibility_tree",
       "query_elements",    "capture_screenshot", "click_element",
       "agent_click",       "click_by_ref",       "move_cursor",
       "highlight_element", "scroll_down",        "scroll_up",
       "scroll_to_element", "press_key_chord",    "type_text",
       "execute_script",    "fill_by_ref",        "wait_for_element",
+      "upload_files",
   };
   return std::ranges::find(kNames, name) != kNames.end();
 }
@@ -1089,7 +1512,8 @@ void DaoPageTools::Execute(std::string request_id,
                            int64_t document_sequence_number,
                            TargetResolver target_resolver,
                            base::DictValue arguments,
-                           ResultCallback callback) {
+                           ResultCallback callback,
+                           DaoBrowserToolCall::UploadPrompt upload_prompt) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   if (is_shutting_down_ || is_cancelling_) {
     std::move(callback).Run(ErrorResult(MakeDaoToolError(
@@ -1146,6 +1570,10 @@ void DaoPageTools::Execute(std::string request_id,
       request_id, name, target, std::move(committed_origin),
       document_sequence_number, std::move(target_resolver),
       std::move(arguments), std::move(callback), weak_factory_.GetWeakPtr());
+  if (name == "upload_files") {
+    operation->upload =
+        std::make_unique<Upload>(*operation, std::move(upload_prompt));
+  }
   operations_.emplace(request_id, std::move(operation));
 
   if (name != "move_cursor") {
@@ -1226,7 +1654,8 @@ void DaoPageTools::ExecuteAction(std::string_view request_id) {
       return;
     }
     ExecuteAnimatedClick(request_id, *selector);
-  } else if (name == "click_by_ref" || name == "fill_by_ref") {
+  } else if (name == "click_by_ref" || name == "fill_by_ref" ||
+             name == "upload_files") {
     ExecuteRefAction(request_id);
   } else if (name == "move_cursor") {
     ExecuteMoveCursor(request_id);
@@ -1630,6 +2059,7 @@ void DaoPageTools::CleanupOperation(Operation* operation) {
         command_id, MakeDaoToolError(DaoToolErrorCode::kToolCancelled,
                                      "Page tool command is no longer active."));
   }
+  operation->upload.reset();
 }
 
 void DaoPageTools::CancelCursorState(Operation* operation) {
@@ -1724,6 +2154,14 @@ bool DaoPageTools::ValidateOperationTarget(std::string_view request_id) {
                 MakeDaoToolError(DaoToolErrorCode::kTargetForbidden,
                                  "The authorized page document changed during "
                                  "the operation."));
+    return false;
+  }
+  if (operation->upload &&
+      (!operation->upload->host ||
+       devtools_client_->agent_host() != operation->upload->host ||
+       operation->upload->host->GetWebContents() != operation->target.get())) {
+    FinishError(request_id, MakeDaoToolError(DaoToolErrorCode::kTargetGone,
+                                             "The upload target changed."));
     return false;
   }
   return true;
@@ -2019,6 +2457,10 @@ void DaoPageTools::ExecuteRefAction(std::string_view request_id,
             "A current ref_id, document_id, and snapshot_id are required."));
     return;
   }
+  if (operation->upload) {
+    operation->upload->Start();
+    return;
+  }
   const bool fill = operation->name == "fill_by_ref";
   const bool animate = animate_cursor && ui_delegate_;
   const std::string* text = operation->arguments.FindString("text");
@@ -2041,6 +2483,7 @@ void DaoPageTools::ExecuteRefAction(std::string_view request_id,
     return style.display !== 'none' && style.visibility !== 'hidden';
   }
   function role(el) {
+    if (isFileInput(el)) return 'file';
     var role = el.getAttribute('role');
     if (role) return role;
     if (isEditingHost(el)) return 'textbox';
@@ -2102,8 +2545,7 @@ void DaoPageTools::ExecuteRefAction(std::string_view request_id,
     if (preconditions.visible !== undefined && visible(el) !== preconditions.visible) {
       return fail('The visibility precondition failed.');
     }
-    var enabled = !el.disabled && el.getAttribute('aria-disabled') !== 'true';
-    if (preconditions.enabled !== undefined && enabled !== preconditions.enabled) {
+    if (preconditions.enabled !== undefined && isEnabled(el) !== preconditions.enabled) {
       return fail('The enabled precondition failed.');
     }
     if (preconditions.text !== undefined &&

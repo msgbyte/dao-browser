@@ -77,7 +77,8 @@ class DaoPageTools {
                int64_t document_sequence_number,
                TargetResolver target_resolver,
                base::DictValue arguments,
-               ResultCallback callback);
+               ResultCallback callback,
+               DaoBrowserToolCall::UploadPrompt upload_prompt = {});
   bool Cancel(std::string_view request_id, DaoToolError error);
   void CancelAll(DaoToolError error);
 
@@ -92,6 +93,7 @@ class DaoPageTools {
 
  private:
   struct Operation;
+  struct Upload;
   struct LockEntry;
   struct HighlightEntry {
     HighlightEntry(base::WeakPtr<content::WebContents> target,

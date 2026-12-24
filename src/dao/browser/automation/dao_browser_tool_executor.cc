@@ -205,7 +205,7 @@ bool DaoBrowserToolExecutor::Execute(DaoBrowserAutomationSession* session,
   }
 
   weak_this->Dispatch(
-      request_id, call.name, session_weak.get(), *target,
+      std::move(call), session_weak.get(), *target,
       session_weak->committed_origin(),
       session_weak->document_sequence_number(),
       base::BindRepeating(
@@ -219,8 +219,7 @@ bool DaoBrowserToolExecutor::Execute(DaoBrowserAutomationSession* session,
             }
             return ResolveTargetForClient(session.get(), client);
           },
-          session_weak, client),
-      std::move(call.arguments));
+          session_weak, client));
   return true;
 }
 
@@ -316,18 +315,17 @@ void DaoBrowserToolExecutor::ClearSessionState(
 }
 
 void DaoBrowserToolExecutor::Dispatch(
-    std::string request_id,
-    std::string name,
+    DaoBrowserToolCall call,
     DaoBrowserAutomationSession* session,
     content::WebContents* target,
     url::Origin committed_origin,
     int64_t document_sequence_number,
-    DaoPageTools::TargetResolver target_resolver,
-    base::DictValue arguments) {
-  if (!DaoPageTools::Handles(name)) {
-    if (DaoDevToolsTools::Handles(name)) {
+    DaoPageTools::TargetResolver target_resolver) {
+  const std::string& request_id = call.request_id;
+  if (!DaoPageTools::Handles(call.name)) {
+    if (DaoDevToolsTools::Handles(call.name)) {
       devtools_tools_->Execute(
-          request_id, session, std::move(name), std::move(arguments),
+          request_id, session, std::move(call.name), std::move(call.arguments),
           base::BindOnce(&DaoBrowserToolExecutor::Complete,
                          weak_factory_.GetWeakPtr(), request_id));
       return;
@@ -336,14 +334,15 @@ void DaoBrowserToolExecutor::Dispatch(
     result.error = MakeDaoToolError(
         DaoToolErrorCode::kInternalError,
         "Browser tool does not have a registered native handler.");
-    Complete(std::move(request_id), std::move(result));
+    Complete(request_id, std::move(result));
     return;
   }
-  page_tools_->Execute(request_id, std::move(name), target,
+  page_tools_->Execute(request_id, std::move(call.name), target,
                        std::move(committed_origin), document_sequence_number,
-                       std::move(target_resolver), std::move(arguments),
+                       std::move(target_resolver), std::move(call.arguments),
                        base::BindOnce(&DaoBrowserToolExecutor::Complete,
-                                      weak_factory_.GetWeakPtr(), request_id));
+                                      weak_factory_.GetWeakPtr(), request_id),
+                       std::move(call.upload_prompt));
 }
 
 void DaoBrowserToolExecutor::Complete(std::string request_id,

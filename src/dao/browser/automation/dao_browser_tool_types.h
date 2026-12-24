@@ -9,6 +9,7 @@
 #include <string>
 #include <string_view>
 
+#include "base/functional/callback_helpers.h"
 #include "base/time/time.h"
 #include "base/values.h"
 
@@ -72,6 +73,13 @@ struct DaoToolMedia {
 };
 
 struct DaoBrowserToolCall {
+  // Supplied by the caller's native UI, never by the tool arguments. The
+  // returned closure dismisses a pending prompt when the operation ends.
+  using UploadPrompt = base::OnceCallback<base::ScopedClosureRunner(
+      const std::string& origin,
+      const base::ListValue& paths,
+      base::OnceCallback<void(bool)> decision)>;
+
   DaoBrowserToolCall();
   ~DaoBrowserToolCall();
   DaoBrowserToolCall(const DaoBrowserToolCall&) = delete;
@@ -83,6 +91,7 @@ struct DaoBrowserToolCall {
   std::string name;
   base::DictValue arguments;
   base::TimeDelta timeout;
+  UploadPrompt upload_prompt;
 };
 
 struct DaoBrowserToolResult {

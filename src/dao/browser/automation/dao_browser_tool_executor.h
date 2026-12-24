@@ -78,14 +78,12 @@ class DaoBrowserToolExecutor {
  private:
   struct PendingRequest;
 
-  void Dispatch(std::string request_id,
-                std::string name,
+  void Dispatch(DaoBrowserToolCall call,
                 DaoBrowserAutomationSession* session,
                 content::WebContents* target,
                 url::Origin committed_origin,
                 int64_t document_sequence_number,
-                DaoPageTools::TargetResolver target_resolver,
-                base::DictValue arguments);
+                DaoPageTools::TargetResolver target_resolver);
   void Complete(std::string request_id, DaoBrowserToolResult result);
   void ReplyError(ResultCallback callback, DaoToolError error);
   void OnDeadline(std::string request_id);
