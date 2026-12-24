@@ -4,6 +4,8 @@
 
 ### [Unreleased] Unreleased
 
+### [1.0.154] - 2026-12-25
+
 - External AI tools such as Codex and Claude can now upload files they create or attachments you provide to websites. When a tool asks Dao to open a local file, you can review the website and file path before sharing.
 - Clarified the prompt guidance for reading saved site instructions so local AI tools explain why they need existing site skills instead of giving a generic site-access reason.
 - Page QR codes now use a smaller, sharper site icon and hide it on dense codes for easier scanning. Copied QR images are now 480 × 480 pixels.

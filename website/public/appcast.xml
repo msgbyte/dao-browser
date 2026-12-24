@@ -55,6 +55,22 @@
     </item>
     -->
         <item>
+            <title>1.0.154.0</title>
+            <pubDate>Fri, 25 Dec 2026 03:07:13 +0800</pubDate>
+            <sparkle:version>154.0</sparkle:version>
+            <sparkle:shortVersionString>1.0.154.0</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
+            <enclosure url="https://dao-release.msgbyte.com/dao-browser-1.0.154-mac-arm64.dmg" length="177042994" type="application/octet-stream" sparkle:edSignature="walAgw3Xv+YkEPrx1l0i6VsRezB1FX23ClXogDEQ13fpBsp7j5xHQv//NJewER9Z4v3/9dnSgPmrdyQnxjZ3DA=="/>
+            <sparkle:deltas>
+                <enclosure url="https://dao-release.msgbyte.com/Dao154.0-153.0.delta" sparkle:deltaFrom="153.0" length="7419722" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="862416" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,en" sparkle:edSignature="DRN5whEh04EOD9M/t6guEjRQV4h44AfKw77VC06Do2gueL9VvEm3TeNDw9G0sm8haiwOKrHIG2DFg4p0c9oDCw=="/>
+                <enclosure url="https://dao-release.msgbyte.com/Dao154.0-152.0.delta" sparkle:deltaFrom="152.0" length="7798246" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="862416" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,en" sparkle:edSignature="n7rn1PenAi9yltEkUa/yvdJbvoATBw8icEfCUzC6zM0s21VvCopVxl+3NZIJm07r8MGLYVYV+TvsBqCeDDIiAA=="/>
+                <enclosure url="https://dao-release.msgbyte.com/Dao154.0-151.0.delta" sparkle:deltaFrom="151.0" length="8060190" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="862416" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,en" sparkle:edSignature="c8NIwrXanQAIWfi48oOE+vnsK+7qeUB5c8XXspY74W6PMzVryhP1LEq+bNqgEsH/UegfqnG2BuFF4OQnrvwiAA=="/>
+                <enclosure url="https://dao-release.msgbyte.com/Dao154.0-150.0.delta" sparkle:deltaFrom="150.0" length="9922942" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="862416" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,en" sparkle:edSignature="AJ54ZqlKdPTCFDNR4H75pH/mMJ4wWX3od31VKs3IiNMIniV/yJjQ3lm/es0fVNTdoOO1zfAAn779OLThiQWqCA=="/>
+                <enclosure url="https://dao-release.msgbyte.com/Dao154.0-149.0.delta" sparkle:deltaFrom="149.0" length="10002158" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="862416" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,en" sparkle:edSignature="ZmjoX+TEXJKEG/ZMZYOj0Is2D4QAqyoqnCW8We8U02PhRIaQWx6lqLLpqeRBgpw5yVhUdA432DLOgnlDEg8vCw=="/>
+            </sparkle:deltas>
+            <dao:gitCommit>aaffa6c7f73ad0f7c6ec183d374da0b65582f14d</dao:gitCommit>
+        </item>
+        <item>
             <title>1.0.153.0</title>
             <pubDate>Tue, 22 Dec 2026 00:42:10 +0800</pubDate>
             <sparkle:version>153.0</sparkle:version>
@@ -686,9 +702,9 @@
             <sparkle:minimumSystemVersion>12.0</sparkle:minimumSystemVersion>
             <enclosure url="https://dao-release.msgbyte.com/dao-browser-1.0.114-mac-arm64.dmg" length="159300455" type="application/octet-stream" sparkle:edSignature="nxF5vBH8Ay3smysRVt3Tro7ge8YORrPP7GBHpVhkvif9Usjg/fJBmmE3jvmYM6CAvqdlmK2y4njMcRBbTbKmCw=="/>
             <sparkle:deltas>
-                <enclosure url="https://dao-release.msgbyte.com/Dao114.0-113.0.delta" sparkle:deltaFrom="113.0" length="6920530" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="862416" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,en" sparkle:edSignature="sNlM/wHJCgKu6bMUXaNg/tzFn4PC6CWn0y7aS9x/cwPR5qXbrdmLH1lB8lWZ7NWlTAcxF4ZCpjZyXa9ospdbDw=="/>
-                <enclosure url="https://dao-release.msgbyte.com/Dao114.0-111.0.delta" sparkle:deltaFrom="111.0" length="7061690" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="862416" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,en" sparkle:edSignature="4GAeopfJ7wSyLEDZhTU5y02LeL0DZQLRlXwa0iDA+rJd3z4YjGndMvkASDgB2iUzhtI/u7R6nZkGd7/L0LfAAQ=="/>
                 <enclosure url="https://dao-release.msgbyte.com/Dao114.0-112.0.delta" sparkle:deltaFrom="112.0" length="6932142" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="862416" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,en" sparkle:edSignature="8qPGp1r6rGUQyELLjkxNhl35i+43yfjMQY7WdT6o/4hkZYLInQD8fBljdhgBxu1DdiBIF485AqDoa93mGyClBg=="/>
+                <enclosure url="https://dao-release.msgbyte.com/Dao114.0-111.0.delta" sparkle:deltaFrom="111.0" length="7061690" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="862416" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,en" sparkle:edSignature="4GAeopfJ7wSyLEDZhTU5y02LeL0DZQLRlXwa0iDA+rJd3z4YjGndMvkASDgB2iUzhtI/u7R6nZkGd7/L0LfAAQ=="/>
+                <enclosure url="https://dao-release.msgbyte.com/Dao114.0-113.0.delta" sparkle:deltaFrom="113.0" length="6920530" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="862416" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,en" sparkle:edSignature="sNlM/wHJCgKu6bMUXaNg/tzFn4PC6CWn0y7aS9x/cwPR5qXbrdmLH1lB8lWZ7NWlTAcxF4ZCpjZyXa9ospdbDw=="/>
                 <enclosure url="https://dao-release.msgbyte.com/Dao114.0-109.0.delta" sparkle:deltaFrom="109.0" length="7383286" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="862416" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,en" sparkle:edSignature="wtWVkDlX40vuKqhQ0Ar47QOgJLnxe7hFFLc2WODA4Zf1ugZPqTLKjeaX3I+ctDcCbcXid4CB1ATrd+/VL1jOCQ=="/>
                 <enclosure url="https://dao-release.msgbyte.com/Dao114.0-110.0.delta" sparkle:deltaFrom="110.0" length="7173862" type="application/octet-stream" sparkle:deltaFromSparkleExecutableSize="862416" sparkle:deltaFromSparkleLocales="de,he,ar,el,ja,fa,en" sparkle:edSignature="ec8zlCI2fv+naw49iqOiTVYl3JQi9uhl3Xk0bfHrxFImmuxJKhG4Fpo9MyyGKqy+h9RcknIBuSb1M4IFvbiPBA=="/>
             </sparkle:deltas>
