@@ -39,7 +39,6 @@ export const metadata: Metadata = createMetadata({
     'local AI memory',
     'OpenAI-compatible browser agent',
   ],
-  imageAlt: 'Dao Agent - browser-native AI inside Dao Browser',
 });
 
 const AGENT_PAGE_JSON_LD = buildWebPageJsonLd({

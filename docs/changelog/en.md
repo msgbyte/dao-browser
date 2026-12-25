@@ -4,6 +4,7 @@
 
 ### [Unreleased] Unreleased
 
+- Links to the Dao Browser website now show the AI command bar in social previews.
 - Pressing Space or Shift+Space no longer scrolls the left sidebar.
 
 ### [1.0.154] - 2026-12-25

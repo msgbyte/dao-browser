@@ -8,7 +8,7 @@ Official landing page for [Dao Browser](https://github.com/moonrailgun/dao-brows
 - React 19 RSC + lightweight client download detector on `/download-browser`
 - CSS Modules + design tokens mirrored from main repo `DESIGN.md`
 - Lucide icons inlined as SVG (path data fetched verbatim from upstream)
-- OG image generated at build time via `next/og` (no external image tools needed)
+- Static 1200 × 630 PNG for Open Graph and X link previews
 
 ## Commands
 
@@ -48,7 +48,7 @@ minimatch 3 is safe. `npm audit --omit=dev` checks the deployed dependency tree.
 - Design tokens → `app/globals.css` (mirrors `../DESIGN.md` §10.1)
 - Icons → `components/ui/LucideIcon.tsx` (path data verbatim from <https://lucide.dev>)
 - Download page translations → `locales/en/download.json` and `locales/zh-CN/download.json`
-- OG image → `app/opengraph-image.tsx` (rebuilt on every `npm run build`)
+- OG image → `app/dao-command-bar.png` (exported unchanged at `/opengraph-image`)
 
 ## Deploy (Cloudflare Pages)
 
@@ -101,7 +101,7 @@ Run before each deploy:
 - [ ] Desktop (1280px+) — content centered at max-width 1120px
 - [ ] All Lucide icons render (no empty boxes, no fallback placeholders)
 - [ ] BrowserFrame shadow visible in both themes
-- [ ] OG share preview at https://dao.msgbyte.com correctly shows the generated PNG
+- [ ] The link preview for https://dao.msgbyte.com shows the AI command bar image
 - [ ] `/download` automatically downloads on macOS, with manual links still available
 - [ ] Windows, Linux, Android, iPhone, iPad (including desktop mode), and unknown devices see manual links without an automatic download
 - [ ] Manual links show each configured platform and its own version; missing Mac builds and failed configuration requests do not download a different installer

@@ -41,7 +41,7 @@ export const DEFAULT_OG_IMAGE = {
   url: `${SITE_URL}/opengraph-image`,
   width: 1200,
   height: 630,
-  alt: 'Dao Browser - AI browser with vertical tabs, built on Chromium',
+  alt: 'Dao Browser with “Summarize this page” in the AI command bar',
 };
 
 export function absoluteUrl(path = '/'): string {
@@ -53,7 +53,6 @@ interface CreateMetadataOptions {
   description: string;
   path?: string;
   keywords?: string[];
-  imageAlt?: string;
 }
 
 export function createMetadata({
@@ -61,7 +60,6 @@ export function createMetadata({
   description,
   path = '/',
   keywords = [],
-  imageAlt = DEFAULT_OG_IMAGE.alt,
 }: CreateMetadataOptions): Metadata {
   const url = absoluteUrl(path);
 
@@ -94,13 +92,13 @@ export function createMetadata({
       url,
       siteName: SITE_NAME,
       type: 'website',
-      images: [{ ...DEFAULT_OG_IMAGE, alt: imageAlt }],
+      images: [DEFAULT_OG_IMAGE],
     },
     twitter: {
       card: 'summary_large_image',
       title,
       description,
-      images: [DEFAULT_OG_IMAGE.url],
+      images: [DEFAULT_OG_IMAGE],
     },
   };
 }
