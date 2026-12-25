@@ -337,6 +337,9 @@ for measured overhead and the unvalidated 5 MiB memory target.
   navigation, and mouse clicks do not leave them focused for accidental
   Space/Enter activation. Close-tab shortcuts and context-menu actions remain
   available.
+- **Sidebar keyboard scrolling** — Space and Shift+Space leave the sidebar
+  scroll position unchanged. Space still inserts spaces in folder names and
+  activates focused buttons.
 - **Active-tab auto-scroll** — Expands a collapsed folder when one of its tabs
   becomes active, then smoothly keeps the active tab inside the tab-list
   viewport. After a window is restored, closing the active tab keeps the

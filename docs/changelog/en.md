@@ -4,6 +4,8 @@
 
 ### [Unreleased] Unreleased
 
+- Pressing Space or Shift+Space no longer scrolls the left sidebar.
+
 ### [1.0.154] - 2026-12-25
 
 - External AI tools such as Codex and Claude can now upload files they create or attachments you provide to websites. When a tool asks Dao to open a local file, you can review the website and file path before sharing.
