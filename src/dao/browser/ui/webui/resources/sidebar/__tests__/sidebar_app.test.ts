@@ -87,8 +87,14 @@ type SidebarAppInternals = HTMLElement & {
   folderModel_: FolderModel;
   foldersLoaded_: boolean;
   initialStateReceived_: boolean;
+  pinnedItems_: PinnedItemData[];
   unpinnedTabs_: TabData[];
   folderModelVersion_: number;
+  autoScrollTabId_: string;
+  autoScrollToken_: number;
+  updateState_: UpdateStateData | null;
+  tabScrollbarVisible_: boolean;
+  tabScrollbarHovered_: boolean;
   updateComplete: Promise<boolean>;
 };
 
@@ -169,20 +175,12 @@ async function loadApp() {
   const send = vi.fn();
   (globalThis as unknown as {chrome: {send: typeof send}}).chrome = {send};
   installLoadTimeData();
-  await import('../dao_sidebar_app.js');
+  await import('../sidebar.js');
   const appClass = customElements.get('dao-sidebar-app') as typeof HTMLElement & {
     invokeLifecycleCallbacksForTesting?: boolean;
   };
   appClass.invokeLifecycleCallbacksForTesting = true;
-  const el = document.createElement('dao-sidebar-app') as HTMLElement & {
-    pinnedItems_: PinnedItemData[];
-    autoScrollTabId_: string;
-    autoScrollToken_: number;
-    updateState_: UpdateStateData | null;
-    tabScrollbarVisible_: boolean;
-    tabScrollbarHovered_: boolean;
-    updateComplete: Promise<boolean>;
-  };
+  const el = document.createElement('dao-sidebar-app') as SidebarAppInternals;
   document.body.appendChild(el);
   return {el, send};
 }
@@ -225,6 +223,38 @@ describe('dao-sidebar-app', () => {
         expect(model.findTabFolder(first)).toBeNull();
         expect(model.findTabFolder(second)).toBe('folder-a');
       });
+
+  it('blocks Space scrolling but preserves sidebar controls and shortcuts',
+     async () => {
+       const {el} = await loadApp();
+       const folder = installFolderModel(el).addFolder('Work');
+       el.folderModelVersion_++;
+       await el.updateComplete;
+       const root = el.shadowRoot!;
+       const section = root.querySelector('.tab-section')!;
+       const list = root.querySelector<DaoTabList>('dao-tab-list')!;
+       await list.startFolderRename(folder.id);
+       const input = list.shadowRoot!.querySelector('dao-folder-item')!
+                         .shadowRoot!.querySelector('.rename-input')!;
+       const button = root.querySelector('dao-new-tab-button')!
+                          .shadowRoot!.querySelector('button')!;
+       const prevented = (target: Element, init: KeyboardEventInit = {}) => {
+         const event = new KeyboardEvent('keydown', {
+           key: ' ', bubbles: true, composed: true, cancelable: true, ...init,
+         });
+         target.dispatchEvent(event);
+         return event.defaultPrevented;
+       };
+
+       expect(prevented(document.body)).toBe(true);
+       expect(prevented(section)).toBe(true);
+       expect(prevented(section, {shiftKey: true})).toBe(true);
+       expect(prevented(section, {key: 'PageDown'})).toBe(false);
+       expect(prevented(section, {ctrlKey: true})).toBe(false);
+       expect(prevented(section, {isComposing: true})).toBe(false);
+       expect(prevented(input)).toBe(false);
+       expect(prevented(button)).toBe(false);
+     });
 
   it('focuses New Tab when bulk close removes the focused task section',
      async () => {

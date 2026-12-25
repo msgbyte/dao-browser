@@ -23,6 +23,23 @@ document.addEventListener('contextmenu', (e: MouseEvent) => {
   e.preventDefault();
 });
 
+// Keep Space and Shift+Space from paging the sidebar.
+document.addEventListener('keydown', (e: KeyboardEvent) => {
+  if (e.key !== ' ' || e.defaultPrevented || e.isComposing ||
+      e.ctrlKey || e.altKey || e.metaKey) {
+    return;
+  }
+
+  // Look through Lit shadow roots so controls keep their native Space action.
+  const target = e.composedPath()[0];
+  if (target instanceof HTMLElement &&
+      (target.isContentEditable ||
+       target.matches('button, input, select, textarea'))) {
+    return;
+  }
+  e.preventDefault();
+});
+
 // Global drag cleanup: if a drag operation ends without a proper drop event
 // (e.g. cancelled, or a native drag took over), clear any residual drag state
 // from all components to prevent the sidebar from becoming non-interactive.
