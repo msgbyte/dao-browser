@@ -1,17 +1,17 @@
 {
   "$schema": "Update this file to publish a new release. The /download route reads this at runtime and redirects to the platform-specific URL. Static-export-friendly (no server needed).",
-  "version": "1.0.154",
+  "version": "1.0.155",
   "chromiumVersion": "156.0.8078.129",
-  "releasedAt": "2026-12-25",
+  "releasedAt": "2026-12-27",
   "platforms": {
     "macArm64": {
       "label": "macOS (Apple Silicon)",
-      "url": "https://dao-release.msgbyte.com/dao-browser-1.0.154-mac-arm64.dmg"
+      "url": "https://dao-release.msgbyte.com/dao-browser-1.0.155-mac-arm64.dmg"
     },
     "win": {
       "label": "Windows (x64)",
-      "version": "1.0.154",
-      "url": "https://dao-release.msgbyte.com/dao-browser-1.0.154-windows-x64.exe"
+      "version": "1.0.155",
+      "url": "https://dao-release.msgbyte.com/dao-browser-1.0.155-windows-x64.exe"
     }
   },
   "default": "macArm64"
