@@ -107,7 +107,7 @@ Copy the target's ID from its sidebar context menu, then include `tab_id` and
 `reason` in the first tool call on a new connection:
 
 ```json
-{"name":"get_page_info","arguments":{"tab_id":"<copied-tab-id>","reason":"Read the specific tab selected by the user."}}
+{"name":"get_page_info","arguments":{"tab_id":"<copied-tab-id>","reason":"Read the Q4 orders tab to total the December orders."}}
 ```
 
 `list_tabs` also accepts `tab_id` for this initial request. A first `switch_tab`
@@ -126,48 +126,56 @@ permit `open_tab`. Grants follow the tab across eligible navigation, not just
 the URL displayed in the dialog. New tabs share the normal profile's login
 state; page grants do not isolate cookies or same-origin web capabilities.
 
-### Request an existing page after connecting
+### Request an existing page
 
-Use `request_tab_access` with a fresh non-blank `reason` whenever an existing
-page is needed. An optional `tab_id` pins approval to that exact page in the
-approved window. Without an ID, Dao opens a native page picker: candidate titles,
-URLs, and IDs are never returned to the MCP client. Approval returns the chosen
-page's `tab_id`, title, and URL and makes it the connection's default target.
-Ambiguous explicit tab IDs are rejected; the picker repairs duplicated IDs
-before listing pages. IDs changed or duplicated while approval is
-pending cannot receive a grant. Denied, cancelled, expired, or stale approvals
-grant nothing and preserve all
-previous grants. A page leased by another controller remains unavailable.
+Reuse a matching grant on the same connection. To request another page, call
+`request_tab_access` with a fresh `reason` in the user's language naming the
+tab and the task. Use the most specific available target.
 
-Clients must pass a supplied target tab ID verbatim as `tab_id`. In an
-existing-page request, a single UUID in the user's input is treated as that ID,
-even on a separate line without a label, unless the user identifies it as
-something else. Multiple ambiguous UUIDs require clarification. This is agent
-guidance: Dao receives tool arguments, not the original user prompt, and still
-validates the target and applies the configured approval rules.
+1. Pass a supplied ID verbatim as `tab_id`. A single UUID in an existing-page
+   request counts even on its own line unless the user identifies it as
+   something else. Clarify ambiguous UUIDs. An initial ID requests just that
+   tab. Later IDs must belong to the approved window.
+2. If the ID is unavailable, supply the exact page title in `tab_title`.
+   Title matching runs locally in the approved window. A first call without
+   an ID still requires window approval before page approval. One eligible,
+   case-sensitive match pins the request to that page. A blank title or
+   supplying both fields returns `INVALID_ARGUMENT` before prompting.
+3. Omit both fields only as a last resort. With manual approval, a missing
+   title or no match opens the private picker. If several eligible tabs
+   share the exact title, only those tabs appear. For every request without
+   an ID, tell the user before calling which tab to select if asked.
+   Repeat its title, site or distinguishing URL and the task in `reason`.
+   If those details cannot identify a specific page, clarify first.
 
-If an explicit-ID `request_tab_access` returns `TAB_NOT_FOUND`, the client must
-retry it once on the same connection with the same `reason` and no `tab_id`,
-instead of stopping at the missing tab. Continue with the returned page. This
-uses the normal approval flow, or the current eligible page when page
-auto-approval is enabled. If the retry fails or the user denies access, stop
-and report it. Never use this fallback for denial, revocation, forbidden
-targets, or a controlled page closing. The browser reports the missing ID;
-the client makes the second request explicitly.
-
-For a supplied target tab ID:
+For example, with a known tab ID:
 
 ```json
-{"name":"request_tab_access","arguments":{"tab_id":"550e8400-e29b-41d4-a716-446655440000","reason":"Read the page you specified."}}
+{"name":"request_tab_access","arguments":{"tab_id":"550e8400-e29b-41d4-a716-446655440000","reason":"Read Q4 orders to total the December orders."}}
 ```
 
-When no target tab ID was supplied, let the user choose a page. The same request
-shape, preserving the original `reason`, is used for the single retry after
-`TAB_NOT_FOUND`:
+With only the page title:
 
 ```json
-{"name":"request_tab_access","arguments":{"reason":"Read the page you want me to summarize."}}
+{"name":"request_tab_access","arguments":{"tab_title":"Q4 orders","reason":"If prompted, select ‘Q4 orders’ on shop.example.com so I can total the December orders."}}
 ```
+
+Dao keeps unapproved candidates private. A grant returns the tab ID, title
+and URL and makes that tab the default target. Wait for the result, verify
+the page against the task, and use the returned ID for subsequent calls.
+Stop on mismatch. With auto-approval an untargeted request can return the
+active tab. A supplied title without a unique match cannot.
+
+On `TAB_NOT_FOUND` for an explicit ID, retry once on the same connection by
+title or with the guided picker above. Stop on a failed retry, denial,
+revocation, forbidden target or closed page. This guidance applies to clients.
+Dao sees tool arguments and enforces approval independently.
+
+Dao rejects ambiguous explicit IDs and repairs duplicate IDs before title
+matching or manual selection. Changed or duplicated IDs and a change
+to a matched title invalidate pending approval. Denied, cancelled,
+expired or stale approvals grant nothing and preserve previous grants. A
+page leased by another controller remains unavailable.
 
 ### Manage grants
 
@@ -448,7 +456,7 @@ before allowing access.
 | `AGENT_CONTROL_BUSY` | Dao Agent attempted a browser tool while MCP held the lease. |
 | `TARGET_FORBIDDEN` | The exact window, Profile, URL, or switch candidate is ineligible. |
 | `TARGET_GONE` | The exact approved window, tab, Profile, or owner no longer exists. |
-| `TAB_NOT_FOUND` | The supplied tab ID was not found during initial approval or in the approved window. An explicit-ID `request_tab_access` may be retried once without `tab_id`, keeping the same `reason`. This is not an authorization denial. |
+| `TAB_NOT_FOUND` | For a missing ID, retry `request_tab_access` once by title or with guided selection. If auto-approval cannot resolve a title uniquely, obtain the tab ID before requesting access again. |
 | `TOOL_CANCELLED` | The call was cancelled by the client or terminal cleanup. |
 
 ## Troubleshooting

@@ -6,6 +6,7 @@
 
 - Links to the Dao Browser website now show the AI command bar in social previews.
 - Pressing Space or Shift+Space no longer scrolls the left sidebar.
+- AI tools can now request a tab by its exact title when they don’t have its ID. If you need to choose a tab, Dao asks the AI to explain which one to select and why.
 
 ### [1.0.154] - 2026-12-25
 
