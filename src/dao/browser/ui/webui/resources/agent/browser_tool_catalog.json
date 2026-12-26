@@ -889,7 +889,7 @@
     },
     {
       "name": "request_tab_access",
-      "description": "Request native user approval to control an existing tab in the approved window. Always pass a supplied target tab ID as tab_id; a single unexplained UUID in the user's existing-page request counts. Clarify multiple ambiguous UUIDs. Omit tab_id when no target ID was supplied. If an explicit-ID request returns TAB_NOT_FOUND, retry this tool once on the same connection with the same reason and no tab_id, then use the returned page. Normal approval or configured page auto-approval still applies. Stop if the retry fails or the user denies access; never retry denial or revocation. Unapproved page candidates are never returned. A successful grant becomes the default target. Always provide a reason.",
+      "description": "Request access to one existing tab. Reuse a matching grant first. Pass a known tab_id verbatim, otherwise pass the exact tab_title. Never guess. Manual selection is a last resort. Without an ID, tell the user exactly which tab to select before calling in case Dao needs a picker. Repeat the instruction in reason. If the target is unclear, clarify it first. On TAB_NOT_FOUND for an explicit ID, retry once on the same connection by title or with guided selection. Stop on failed retry, denial or revocation. Wait for approval and verify the returned ID, title and URL before acting, even with auto-approval. Stop on mismatch. The granted tab becomes the default target. Unapproved candidates stay private.",
       "group": "tabs",
       "clients": [
         "mcp"
@@ -902,11 +902,15 @@
         "properties": {
           "reason": {
             "type": "string",
-            "description": "Explain why access to the existing page is needed; 1 to 1024 UTF-8 bytes."
+            "description": "Name the tab by title or ID and explain the task in the user's language. If a picker is possible, say exactly which tab to select, e.g. \"Select ‘Q4 orders’ on shop.example.com so I can total December orders.\" Include a distinguishing URL or page detail when needed. Required, 1 to 1024 UTF-8 bytes."
           },
           "tab_id": {
             "type": "string",
-            "description": "Pass the target tab ID verbatim from the user or a previous authorized result. A single UUID in an existing-page request is the target ID, even on its own line, unless the user identifies it as something else. Omit when no target tab ID was supplied, or for one retry after TAB_NOT_FOUND."
+            "description": "Pass the target tab ID verbatim from the user or an authorized result. A single UUID in an existing-page request counts, even on its own line, unless identified as something else. Clarify multiple ambiguous UUIDs."
+          },
+          "tab_title": {
+            "type": "string",
+            "description": "When tab_id is unavailable, supply the exact page title. A unique match in the approved window targets that tab. Otherwise Dao may show a private picker. Omit both fields only for guided selection."
           }
         },
         "required": [
@@ -916,7 +920,7 @@
     },
     {
       "name": "list_tabs",
-      "description": "List tabs in the authorized browser window with stable tab ids, current indices, URLs, titles, and active status.",
+      "description": "Match a tab title and URL to its stable tab_id in the authorized window. Returns IDs, indices, URLs, titles and active status. In a regular window MCP sees only tabs already granted to this connection.",
       "group": "tabs",
       "clients": [
         "dao_agent",
@@ -1345,7 +1349,7 @@
     },
     {
       "name": "request_user_help",
-      "description": "Hand a space to the user for sign-in, verification, payment or an irreversible confirmation. Keep this call pending while they work. Hand-back returns user_changes to the same turn. Inspect the page and continue without asking for a chat reply. Stop if the wait times out or the space closes.",
+      "description": "Hand a space to the user for sign-in, verification, payment or an irreversible confirmation. Identify the task tab with list_tabs in this space and pass its tab_id. If manual selection is unavoidable, first tell the user exactly which tab to select and why. Keep this call pending. On hand-back inspect user_changes and verify the target page before continuing. Stop if the wait times out or the space closes.",
       "group": "space",
       "clients": [
         "dao_agent",
@@ -1362,11 +1366,11 @@
           },
           "reason": {
             "type": "string",
-            "description": "What the user needs to do, shown to them, e.g. \"Sign in to your airline account\"."
+            "description": "In the user's language, give the tab title or ID, site and specific action, e.g. \"Sign in on ‘My bookings’ at airline.example.com so I can retrieve your itinerary.\""
           },
           "tab_id": {
             "type": "string",
-            "description": "Tab to show the user first. If omitted, Dao selects the tab with a pending dialog or the current task tab. An ID outside this space or a closed tab returns TAB_NOT_FOUND without handing over control."
+            "description": "Pass the task tab ID from this space. Omit only for a known pending dialog or current task tab when its ID is unavailable. On TAB_NOT_FOUND, check list_tabs in this space and identify the correct target before asking again."
           }
         },
         "required": [
@@ -1499,7 +1503,7 @@
     },
     {
       "name": "run_browser_script",
-      "description": "Run JavaScript in an isolated sandbox with top-level await and browser tools scoped to Agent Spaces. Use `dao.createSpace(name, url)`, `dao.space(id)`, `dao.call(tool, args)` or Space helpers. With space_id, `space` is preset. Use `await space.help(reason)` for manual steps, then inspect the page. Completed runs return the value and console output. An unplanned takeover returns interrupted and user_changes on hand-back. Inspect the page before continuing to avoid repeating an action. Stop on a handoff timeout or closed space.",
+      "description": "Run JavaScript in an isolated sandbox with top-level await and browser tools scoped to Agent Spaces. Use `dao.createSpace(name, url)`, `dao.space(id)`, `dao.call(tool, args)` or Space helpers. With space_id, `space` is preset. For manual steps, identify the target with `space.tabs()`, name the page and action in reason, and call `await space.help(reason, {tabId})`. Verify the tab on hand-back. Completed runs return the value and console output. An unplanned takeover returns interrupted and user_changes on hand-back. Inspect the page before continuing to avoid repeating an action. Stop on a handoff timeout or closed space.",
       "group": "space",
       "clients": [
         "dao_agent",

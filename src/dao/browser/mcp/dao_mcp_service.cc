@@ -141,8 +141,11 @@ DaoToolError AuthorizationDenied() {
 DaoToolError TabNotFound() {
   return MakeDaoToolError(
       DaoToolErrorCode::kTabNotFound,
-      "The requested tab id was not found. Retry request_tab_access once "
-      "without tab_id, keeping the same reason, to request page selection.",
+      "The tab ID was not found. Retry request_tab_access once on this "
+      "connection with the exact tab_title if known. Before retrying, tell "
+      "the user which tab to select by title and site or distinguishing URL "
+      "and include that guidance and the task in reason. If unclear, clarify "
+      "first. Verify the returned page before acting.",
       true);
 }
 
@@ -154,8 +157,9 @@ DaoToolError InvalidRequest(std::string message) {
 DaoToolError PageNotApproved() {
   return MakeDaoToolError(
       DaoToolErrorCode::kAuthorizationDenied,
-      "This page has not been approved. Use request_tab_access or open_tab "
-      "before calling page tools.");
+      "This page has not been approved. For new access, request_tab_access "
+      "with the known tab_id or exact tab_title and a reason identifying "
+      "the page and task. Use open_tab for new pages only.");
 }
 
 void RepairDuplicateTabIds(TabListInterface* tab_list) {
@@ -164,6 +168,13 @@ void RepairDuplicateTabIds(TabListInterface* tab_list) {
     contents.push_back(tab->GetContents());
   }
   RepairDuplicateSidebarTabIds(contents);
+}
+
+DaoToolError UnresolvedTabTitle() {
+  return MakeDaoToolError(
+      DaoToolErrorCode::kTabNotFound,
+      "The title did not identify a unique tab. Ask for the target tab ID "
+      "before requesting access again.");
 }
 
 DaoBrowserToolResult ErrorResult(DaoToolError error) {
@@ -437,12 +448,14 @@ struct DaoMcpService::ConnectionState {
     base::WeakPtr<content::WebContents> contents;
     std::string url;
     int64_t document_sequence_number = -1;
+    bool matched_title = false;
   };
   std::optional<PageCandidate> initial_candidate;
   uint64_t page_approval_serial = 0;
   std::string page_approval_id;
   std::string page_request_id;
   std::optional<std::string> page_requested_tab_id;
+  std::optional<std::u16string> page_requested_title;
   std::map<std::string, PageCandidate, std::less<>> page_candidates;
   base::OneShotTimer page_approval_timer;
   std::map<std::string, PendingToolCall, std::less<>> pending_tool_calls;
@@ -1657,12 +1670,14 @@ void DaoMcpService::HandleToolsList(ConnectionState& connection,
           "which is confusing in the permission dialog. Dao shows this reason "
           "in the site-skills read consent dialog. Use non-blank text within "
           "1024 UTF-8 bytes.");
-    } else if (definition->name != "request_user_help") {
+    } else if (definition->name != "request_user_help" &&
+               definition->name != "request_tab_access") {
       reason->Set(
           "description",
           "Required on the first tool call and every "
           "request_tab_access, get_site_skills or save_skill. Explain "
-          "why this access is needed for the user's task; Dao shows "
+          "why access is needed in the user's language. For an existing "
+          "tab, include its title or ID and the specific task. Dao shows "
           "this reason in the permission dialog. Use non-blank text "
           "within 1024 UTF-8 bytes. May be omitted after requesting "
           "permission, except for request_tab_access, get_site_skills "
@@ -1820,6 +1835,16 @@ void DaoMcpService::HandleToolsCall(ConnectionState& connection,
   if (!validation.has_value()) {
     SendError(connection, request.id, std::move(validation).error());
     return;
+  }
+  if (*name == "request_tab_access" && arguments->contains("tab_title")) {
+    const std::string* title = arguments->FindString("tab_title");
+    if (requested_tab_id || !title ||
+        base::CollapseWhitespace(base::UTF8ToUTF16(*title), false).empty()) {
+      SendError(connection, request.id,
+                InvalidRequest("Supply a non-blank tab_title only when "
+                               "tab_id is unavailable."));
+      return;
+    }
   }
   const bool window_scoped =
       IsDaoMcpWindowTool(*name) || *name == "request_tab_access";
@@ -2782,16 +2807,47 @@ void DaoMcpService::RequestTabAccess(ConnectionState& connection,
                        ErrorResult(AuthorizationDenied()));
     return;
   }
-  const std::string* requested_id = pending.call.arguments.FindString("tab_id");
-  if (!requested_id) {
-    // The picker never exposes IDs, so restored duplicates must not block it.
+  std::optional<std::string> requested_id;
+  std::optional<std::u16string> requested_title;
+  auto candidates = tab_list->GetAllTabs();
+  bool matched_title = false;
+  if (const auto* id = pending.call.arguments.FindString("tab_id")) {
+    requested_id = *id;
+  } else {
+    // Resolve any restored duplicate IDs before pinning a title or listing
+    // choices in the private picker.
     RepairDuplicateTabIds(tab_list);
+    if (const auto* title = pending.call.arguments.FindString("tab_title")) {
+      requested_title = base::UTF8ToUTF16(*title);
+      std::vector<tabs::TabInterface*> matches;
+      for (auto* tab : candidates) {
+        auto* contents = tab->GetContents();
+        if (contents->GetTitle() == *requested_title &&
+            ValidateExternalTarget(window, window->GetProfile(), contents)
+                .has_value()) {
+          matches.push_back(tab);
+        }
+      }
+      if (matches.size() == 1) {
+        requested_id = GetOrCreateSidebarTabId(matches.front()->GetContents());
+      } else if (auto_approve) {
+        OnToolCallComplete(generation, request_id, false,
+                           ErrorResult(UnresolvedTabTitle()));
+        return;
+      }
+      // Keep unrelated pages out of a tie. Only a missing title needs the
+      // full private picker so the user can identify a renamed page.
+      if (!matches.empty()) {
+        candidates = std::move(matches);
+        matched_title = true;
+      }
+    }
   }
   DaoMcpApprovalRequest request(*connection.client_info,
                                 *pending.call.arguments.FindString("reason"),
                                 base::Time::Now());
   bool requested_tab_found = false;
-  for (tabs::TabInterface* tab : tab_list->GetAllTabs()) {
+  for (tabs::TabInterface* tab : candidates) {
     content::WebContents* contents = tab->GetContents();
     const std::string tab_id = GetOrCreateSidebarTabId(contents);
     if (requested_id && *requested_id == tab_id) {
@@ -2812,7 +2868,8 @@ void DaoMcpService::RequestTabAccess(ConnectionState& connection,
                           .contents = contents->GetWeakPtr(),
                           .url = contents->GetLastCommittedURL().spec(),
                           .document_sequence_number =
-                              snapshot.document_sequence_number()})
+                              snapshot.document_sequence_number(),
+                          .matched_title = matched_title})
              .second) {
       connection.page_candidates.clear();
       OnToolCallComplete(
@@ -2840,8 +2897,8 @@ void DaoMcpService::RequestTabAccess(ConnectionState& connection,
   }
   const uint64_t serial = ++connection.page_approval_serial;
   connection.page_request_id = request_id;
-  connection.page_requested_tab_id =
-      requested_id ? std::make_optional(*requested_id) : std::nullopt;
+  connection.page_requested_tab_id = requested_id;
+  connection.page_requested_title = std::move(requested_title);
   connection.page_approval_id =
       base::Uuid::GenerateRandomV4().AsLowercaseString();
   if (requested_id && connection.target_contexts.contains(*requested_id)) {
@@ -2875,6 +2932,12 @@ void DaoMcpService::RequestTabAccess(ConnectionState& connection,
 
 void DaoMcpService::AutoApproveTabAccess(ConnectionState& connection) {
   std::optional<std::string> tab_id = connection.page_requested_tab_id;
+  // Auto-approval can also be enabled while the picker is open. Only an
+  // untargeted request may use the active tab.
+  if (!tab_id && connection.page_requested_title) {
+    CancelTabAccess(connection, UnresolvedTabTitle());
+    return;
+  }
   if (!tab_id && connection.window_session) {
     BrowserWindowInterface* window =
         connection.window_session->browser_window();
@@ -2903,6 +2966,8 @@ void DaoMcpService::OnTabAccessResult(uint64_t generation,
   }
   const std::string request_id = std::move(connection->page_request_id);
   connection->page_request_id.clear();
+  const auto requested_title =
+      std::exchange(connection->page_requested_title, std::nullopt);
   connection->page_requested_tab_id.reset();
   connection->page_approval_id.clear();
   connection->page_approval_timer.Stop();
@@ -2921,6 +2986,7 @@ void DaoMcpService::OnTabAccessResult(uint64_t generation,
   TabListInterface* tab_list = window ? TabListInterface::From(window) : nullptr;
   DaoBrowserAutomationSession current(window, contents);
   if (!contents || !tab || !tab_list || tab->GetContents() != contents ||
+      (snapshot.matched_title && contents->GetTitle() != requested_title) ||
       GetSidebarTabId(contents) != *tab_id ||
       std::ranges::count_if(tab_list->GetAllTabs(), [&tab_id](auto* entry) {
         return GetSidebarTabId(entry->GetContents()) == *tab_id;
@@ -2961,6 +3027,7 @@ void DaoMcpService::CancelTabAccess(ConnectionState& connection,
   const std::string approval_id = std::move(connection.page_approval_id);
   connection.page_request_id.clear();
   connection.page_requested_tab_id.reset();
+  connection.page_requested_title.reset();
   connection.page_approval_id.clear();
   ++connection.page_approval_serial;
   connection.page_approval_timer.Stop();
