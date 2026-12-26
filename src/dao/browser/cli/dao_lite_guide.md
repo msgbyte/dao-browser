@@ -132,7 +132,7 @@ sees while watching, e.g. `{label: 'Open the cart'}`.
 | `s.eval(code)` | `execute_script` in the page; returns its value. Synchronous code only. |
 | `s.screenshot()` | `capture_screenshot`. Expensive; use rarely. |
 | `s.status(text)` | `set_space_status`: one line of progress shown to the user. |
-| `s.help(reason)` | `request_user_help` selects the tab with a pending dialog or the current task tab and waits for hand-back. Use `s.help(reason, {tabId})` to show a specific tab. On `TAB_NOT_FOUND`, check `s.tabs()` and identify the right tab before asking again. |
+| `s.help(reason, {tabId})` | `request_user_help` shows the specified tab and waits for hand-back. On `TAB_NOT_FOUND`, check `s.tabs()` and identify the right tab before asking again. |
 | `s.dialog(accept, promptText?)` | `handle_dialog`: answers a page's `confirm` or `prompt`. |
 | `s.finish({keep, summary})` | `finish_space`: closes the space; tabs in `keep` move to the user's window. |
 | `s.call(tool, args)` | Any browser tool with `space_id` filled in. |
@@ -146,8 +146,8 @@ Nobody can see a space's pages, so they cannot show dialogs to anyone.
 A `confirm` or `prompt` waits: until it is answered, tools on the space fail
 with `PAGE_DIALOG_OPEN` and the error says what the page asked. Answer with
 `s.dialog(true)` / `s.dialog(false)` when the task clearly calls for it, or
-`s.help(reason)` when the user should decide. If the user opens the window,
-they see the dialog themselves.
+`s.help(reason, {tabId})` for the dialog's tab when the user should decide.
+If the user opens the window, they see the dialog themselves.
 
 Downloads started in a space are saved without a prompt into
 `Downloads/AI Tasks/<space name>/` (the folder name follows the user's
@@ -192,14 +192,18 @@ clicking the wrong element.
 
 1. Keep the user informed: create spaces with clear names, label actions,
    and update `status` when you start a new phase.
-2. Ask before anything irreversible. Use `await s.help(reason)` for sign-ins,
-   two-factor codes, captchas, payments, sending messages, deleting data or
-   any confirmation that commits the user. Never type passwords or payment
-   details yourself.
+2. Ask before anything irreversible. Use `await s.help(reason, {tabId})` for
+   sign-ins, two-factor codes, captchas, payments, sending messages, deleting data or
+   any confirmation that commits the user. Use the `tab_id` from `s.info()`
+   or match the title and URL in `s.tabs()`. Name the tab and action in
+   `reason` in the user's language. Omit the ID only for a known pending
+   dialog or current task tab whose ID is unavailable. If the user must
+   select a tab, first tell them exactly which title and site to look for.
+   Never type passwords or payment details yourself.
 3. Keep the current agent turn and CLI process alive during handoff. If the
    shell returns a running session, wait for that same session. Clicking
    **Hand back to AI** completes the pending call without another chat message.
-   After `await s.help(reason)`, inspect the current page before acting.
+   After hand-back, verify the tab and inspect the page before acting.
    A script can spend up to 14 minutes awaiting help outside its execution
    budget. An unplanned takeover returns `interrupted: true` on hand-back.
    Read `user_changes` and inspect the page to decide what still needs doing.

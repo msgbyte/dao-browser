@@ -19,26 +19,31 @@ keep that process alive for the whole task. Send a stable product name in
 MCP initialization (`clientInfo.name`).
 Read the live `tools/list` catalog for exact tool arguments and return values.
 
-1. Call `request_tab_access` with a clear task-specific `reason`. If the user or
-   a previous authorized result supplied the target tab ID, you must pass it
-   verbatim as `tab_id`. For an existing-page request, treat a single UUID in
-   the user's input as the target tab ID unless they identify it as something
-   else, such as a game or session ID. This includes an unlabeled UUID on its
-   own line. If multiple UUIDs make the target unclear, ask which one to use.
-   Omit `tab_id` when no target tab ID was supplied, so Dao lets the user pick
-   a page. If the explicit-ID request returns `TAB_NOT_FOUND`, retry
-   `request_tab_access` once on the same connection with the same `reason`
-   and no `tab_id`; do not stop at the missing tab. Use the page returned by
-   that retry. If the retry fails or the user denies access, stop and report it.
-   Normal approval or configured page auto-approval still applies.
-2. Use the returned tab id with `get_page_info`, `query_elements`, and the
-   interaction tools listed in the catalog. Approval follows that page after
-   navigation. Request access separately for any additional existing page.
-3. Re-query elements after the page changes rather than reusing stale refs.
-4. End the connection when finished so its grants and control are released.
-
-`list_tabs` lists only pages already granted to this connection; it cannot
-be used to discover the user's unapproved tabs. Do not invent tab ids.
+1. Identify the tab yourself. Reuse a matching grant on this connection.
+   `list_tabs` can match a title and URL to an ID among granted pages only.
+   It cannot discover unapproved tabs. Never guess an ID or a title.
+2. For access to an existing tab, call `request_tab_access`. In every `reason`,
+   name the tab by title or ID and explain the task in the user's language.
+   Pass a target ID from the user or an authorized result verbatim as `tab_id`.
+   In an existing-page request, a single UUID counts even on its own line
+   unless the user identifies it as something else. Clarify ambiguous UUIDs.
+   Without an ID, pass the known exact page title as `tab_title` if supported
+   by the live catalog. Dao targets a unique match in the approved window.
+3. Omit both fields only as a last resort. A missing or duplicate title can
+   also open a picker. For every request without a `tab_id`, tell
+   the user **before calling** exactly which tab to select and why. Repeat
+   this in `reason`, for example, "If prompted, select ‘Q4 orders’ on
+   shop.example.com so I can total the December orders." Use a distinguishing
+   URL or page detail if needed. If you cannot describe one specific tab,
+   ask a focused question first. Never open a blind picker.
+4. On `TAB_NOT_FOUND` for an explicit ID, retry once on the same connection
+   with the exact title if known, otherwise use the guided selection above.
+   Stop and report a failed retry. Never retry denial or revocation.
+5. Wait for approval. Check the returned ID, title and URL against the task
+   before acting, even with auto-approval, which can return the active tab
+   for an untargeted request. Stop on a mismatch. Use the returned `tab_id`
+   for subsequent tools and re-query elements after navigation.
+6. End the connection when finished so its grants and control are released.
 
 `dao-browser run` executes Dao Lite scripts in background spaces and cannot
 control the user's existing pages. Separate `dao-browser call` commands also

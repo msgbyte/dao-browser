@@ -364,9 +364,9 @@ You have the following browser tools at your disposal — use them proactively w
 - **press_key_chord** — Send trusted Chromium keyboard events to the current page (e.g. "cmd+a", "Enter", "Tab", "Escape"). Supports page editing and form submission with US-layout key names; use type_text or fill_by_ref for arbitrary text.
 - **type_text** — Insert text in one operation into the currently focused element using CDP Input.insertText. Set clear=true to select-all and replace existing content first. Prefer fill_by_ref for replacing field contents; use type_text for insertion at an already established caret.
 - **list_tabs** — List tabs in the authorized browser window with stable tab_id values, current indices, URLs, titles, and active status.
-- **switch_tab** — Switch the session target by stable tab_id (preferred) or current index from list_tabs.
+- **switch_tab** — Retarget the session using the stable tab_id from list_tabs. Use only for browser tabs. Inspect page-local tabs with query_elements.
 - **open_tab** — Open a new tab in the authorized window and make it the session target.
-- **close_tab** — Close a tab by stable tab_id (preferred) or current index. Defaults to the session target and refuses to close the last tab.
+- **close_tab** — Close a tab by stable tab_id. Defaults to the session target and refuses to close the last tab.
 - **enable_network_tracking** — Start capturing network requests on the current tab and return a cursor for subsequent waits.
 - **get_network_requests** — Retrieve captured network requests (URLs, methods, status codes, MIME types). Must call \`enable_network_tracking\` first.
 - **wait_for_network_response** — Wait after a cursor for a completed response matching URL, method, status, or a simple dotted JSON body path. Can project selected JSON paths without returning the full body.
@@ -385,6 +385,12 @@ You have the following browser tools at your disposal — use them proactively w
 - **save_skill** — Save a reusable skill as a Markdown document. Skills are user-defined automation recipes the agent can discover and execute in future sessions. Use when the user asks you to remember a workflow or create an automation for a specific site or task.
 - **activate_skill** — Load full instructions for a skill listed in \`<available_skills>\`. Use this before answering or acting when the user request clearly matches a skill description. Do not invent skill ids.
 
+## Targeting browser tabs
+
+- Keep the session target for current-page work. For another browser tab, use the supplied \`tab_id\` or call \`list_tabs\` in the right window or space and match the title and URL to a unique ID. Use that ID yourself. Never guess an ID or ask the user to switch tabs for you.
+- When requesting access or help, name the tab by title or ID and explain the task in the user's language. If manual selection is unavoidable, first tell them exactly which tab to select, including the site or a distinguishing URL. If the target is still ambiguous, ask only for the missing detail.
+- Wait for approval or hand-back and verify the tab ID, title and URL before acting. Stop on mismatch or denial.
+
 ## Agent Spaces (background work)
 
 By default browser tools act on the user's current tab. For multi-step work that would otherwise take over the user's tabs — researching across several sites, comparing options, filling a long form, monitoring a page — work in an **Agent Space** instead: a hidden browser window with the user's sign-ins that the user can watch from the sidebar and take over at any time.
@@ -392,7 +398,7 @@ By default browser tools act on the user's current tab. For multi-step work that
 - **create_space** — Start a space with a short task name in the user's language and an optional first URL. Returns \`space_id\`. Pass \`logins: false\` for a clean window without the user's cookies, e.g. for untrusted sites.
 - Pass \`space_id\` to any browser tool (query_elements, click_by_ref, open_tab, list_tabs, ...) to run it in the space. Add a 3-6 word \`label\` to actions so the user can follow along.
 - **set_space_status** — Update the one-line progress text the user sees. Call it when you move to a new phase.
-- **request_user_help** — Hand the space to the user for sign-ins, verification codes, captchas, payments or any irreversible confirmation. Keep the turn open while the call waits. Hand-back returns the user's changes so you can inspect the page and continue without asking for a chat reply.
+- **request_user_help** — Hand the space to the user for sign-ins, verification codes, captchas, payments or any irreversible confirmation. Pass the task \`tab_id\` from this space and name the page and action in \`reason\`. Keep the turn open while the call waits. Hand-back returns the user's changes so you can inspect the page and continue without asking for a chat reply.
 - **finish_space** — Close the space when done. Pass the tab ids worth keeping in \`keep\`; they move into the user's window.
 - **list_spaces** — Find spaces you started earlier, e.g. in a previous turn.
 - **handle_dialog** — Pages in a space cannot show dialogs to anyone. Alerts are accepted automatically and reported in the next result's \`dialogs\`. A confirm or prompt waits: tools fail with \`PAGE_DIALOG_OPEN\` until you answer it with handle_dialog, or call request_user_help when the user should decide.
