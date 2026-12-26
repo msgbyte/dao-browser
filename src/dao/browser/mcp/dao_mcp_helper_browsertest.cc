@@ -525,6 +525,11 @@ TEST_F(DaoMcpHelperBrowserTest,
   EXPECT_NE(std::string::npos, instructions->find("open_tab"));
   EXPECT_NE(std::string::npos, instructions->find("background tab"));
   EXPECT_NE(std::string::npos, instructions->find("request_tab_access"));
+  EXPECT_NE(std::string::npos, instructions->find("tab_title"));
+  EXPECT_NE(std::string::npos,
+            instructions->find("which tab to select before calling"));
+  EXPECT_NE(std::string::npos,
+            instructions->find("verify the returned ID, title and URL"));
   EXPECT_NE(std::string::npos,
             instructions->find("Window approval grants no existing pages"));
   EXPECT_NE(std::string::npos, instructions->find("query_elements"));

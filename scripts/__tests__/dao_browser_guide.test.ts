@@ -32,6 +32,20 @@ function runtimeMethods(body: string): string[] {
       .filter(name => name !== 'constructor');
 }
 
+describe('existing tab access', () => {
+  it('targets a known tab before asking for a guided selection', () => {
+    const browser = read('src/dao/browser/cli/dao_browser_guide.md')
+        .replace(/\s+/g, ' ');
+    expect(browser).toContain('verbatim as `tab_id`');
+    expect(browser).toContain('single UUID');
+    expect(browser).toContain('`tab_title`');
+    expect(browser).toContain('before calling');
+    expect(browser).toContain('title and URL');
+    expect(browser).toContain('TAB_NOT_FOUND');
+    expect(browser).not.toContain('with the same `reason` and no `tab_id`');
+  });
+});
+
 describe('dao-lite guide', () => {
   const spaceMethods =
       runtimeMethods(between(runtime, 'class Space {', '\n  }\n'));

@@ -135,8 +135,25 @@ describe('browser_tool_catalog', () => {
     expect(tool?.group).toBe('tabs');
     expect(tool?.inputSchema.required).toEqual(['reason']);
     expect(tool?.inputSchema.properties).toHaveProperty('tab_id');
+    expect(tool?.inputSchema.properties).toMatchObject({
+      tab_title: {type: 'string', description: expect.stringContaining('exact')},
+      reason: {description: expect.stringContaining('which tab to select')},
+    });
+    expect(tool?.description).toContain('tab_title');
+    expect(tool?.description).toContain('before calling');
+    expect(tool?.description).toContain('verify');
     expect(getCatalogEntries('dao_agent').some(
         entry => entry.name === 'request_tab_access')).toBe(false);
+  });
+
+  it('directs both clients to the task tab for a user handoff', () => {
+    const tools = validateBrowserToolCatalog(loadCatalogResource()).tools;
+    const help = tools.find(entry => entry.name === 'request_user_help');
+    expect(help?.clients).toEqual(['dao_agent', 'mcp']);
+    expect(help?.description).toContain('tab_id');
+    expect(help?.inputSchema.properties.reason.description).toContain('title');
+    expect(tools.find(entry => entry.name === 'run_browser_script')?.description)
+        .toContain('space.help(reason, {tabId})');
   });
 
   it('shares the bounded Jev task with Agent and MCP', () => {

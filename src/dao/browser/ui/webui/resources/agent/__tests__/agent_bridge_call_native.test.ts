@@ -6,6 +6,7 @@ import {afterEach, describe, expect, it, vi} from 'vitest';
 
 import {
   applyAgentStatsSnapshot,
+  BASE_SYSTEM_PROMPT,
   callNative,
   cr,
   executeTool,
@@ -15,6 +16,15 @@ import {
   resetAgentStats,
   saveSoul,
 } from '../agent_bridge.js';
+
+describe('Agent tab targeting', () => {
+  it('resolves the target and verifies it before acting', () => {
+    expect(BASE_SYSTEM_PROMPT).toContain('match the title and URL');
+    expect(BASE_SYSTEM_PROMPT).toContain('which tab to select');
+    expect(BASE_SYSTEM_PROMPT).toMatch(/\*\*request_user_help\*\*.*tab_id/);
+    expect(BASE_SYSTEM_PROMPT).not.toContain('request_tab_access');
+  });
+});
 
 describe('callNative', () => {
   afterEach(() => {

@@ -2692,6 +2692,13 @@ IN_PROC_BROWSER_TEST_F(DaoMcpServiceBrowserTest,
             site_skills_reason_description->find(
                 "rather than generically describing browsing or fetching site "
                 "information"));
+  const base::DictValue* access = find_tool(*tools, "request_tab_access");
+  ASSERT_TRUE(access);
+  EXPECT_TRUE(access->FindDictByDottedPath("inputSchema.properties.tab_title"));
+  const auto* access_reason = access->FindStringByDottedPath(
+      "inputSchema.properties.reason.description");
+  ASSERT_TRUE(access_reason);
+  EXPECT_NE(std::string::npos, access_reason->find("which tab to select"));
   const base::DictValue* page_tool = find_tool(*tools, "get_page_info");
   const base::DictValue* list_tool = find_tool(*tools, "list_tabs");
   ASSERT_TRUE(list_tool);
@@ -4229,6 +4236,158 @@ IN_PROC_BROWSER_TEST_F(DaoMcpServiceBrowserTest,
   ASSERT_TRUE(response);
   EXPECT_TRUE(response->FindBoolByDottedPath("result.ok").value_or(false));
   EXPECT_EQ(existing, browser()->tab_strip_model()->GetActiveWebContents());
+}
+
+IN_PROC_BROWSER_TEST_F(DaoMcpServiceBrowserTest,
+                       TabTitleTargetsUniqueBackgroundPage) {
+  FakeApprovalDelegate approval;
+  service_->SetApprovalDelegate(&approval);
+  EnableService();
+  auto client = ConnectClient();
+  ASSERT_TRUE(client->Send(HelloRequest(nonce())));
+  ASSERT_TRUE(client->Read());
+  auto* active = browser()->tab_strip_model()->GetActiveWebContents();
+  auto* target = chrome::AddAndReturnTabAt(
+      browser(), embedded_test_server()->GetURL("/title2.html"), -1, false);
+  ASSERT_TRUE(content::WaitForLoadStop(target));
+  const std::string target_id = GetOrCreateSidebarTabId(target);
+  constexpr char kReason[] = "Select Title Of Awesomeness to read its text.";
+  ASSERT_TRUE(client->Send(ToolCall(
+      "by-title", "request_tab_access",
+      base::DictValue()
+          .Set("tab_title", "Title Of Awesomeness")
+          .Set("reason", kReason))));
+  ASSERT_NO_FATAL_FAILURE(WaitForApprovalRequestCount(&approval, 1));
+  EXPECT_FALSE(approval.request().tab_target);
+  approval.Resolve(true);
+  ASSERT_TRUE(base::test::RunUntil(
+      [&] { return approval.page_request_count() == 1; }));
+  ASSERT_TRUE(approval.request().tab_target);
+  EXPECT_EQ(target_id, approval.request().tab_target->tab_id);
+  EXPECT_TRUE(approval.request().tab_choices.empty());
+  EXPECT_EQ(kReason, approval.request().reason);
+  EXPECT_EQ(0u, service_->GetControlledTargetCount());
+  approval.ResolvePageAt(0, target_id);
+  auto response = client->Read();
+  ASSERT_TRUE(response);
+  ASSERT_TRUE(response->FindStringByDottedPath("result.data.tab_id"));
+  EXPECT_EQ(target_id, *response->FindStringByDottedPath("result.data.tab_id"));
+  EXPECT_EQ(active, browser()->tab_strip_model()->GetActiveWebContents());
+  EXPECT_TRUE(service_->IsTargetControlled(target));
+  EXPECT_FALSE(service_->IsTargetControlled(active));
+}
+
+IN_PROC_BROWSER_TEST_F(DaoMcpServiceBrowserTest,
+                       TabTitleRejectsChangedPageAndInvalidSelectors) {
+  FakeApprovalDelegate approval;
+  service_->SetApprovalDelegate(&approval);
+  EnableService();
+  auto client = ConnectClient();
+  ASSERT_TRUE(client->Send(HelloRequest(nonce())));
+  ASSERT_TRUE(client->Read());
+  auto* target = browser()->tab_strip_model()->GetActiveWebContents();
+  const std::string id = GetOrCreateSidebarTabId(target);
+  for (bool conflicting : {false, true}) {
+    base::DictValue args;
+    args.Set("tab_title", conflicting ? "Orders" : "  \t");
+    if (conflicting) {
+      args.Set("tab_id", id);
+    }
+    ASSERT_TRUE(client->Send(
+        ToolCall("invalid", "request_tab_access", std::move(args))));
+    auto response = client->Read();
+    ASSERT_TRUE(response);
+    ASSERT_TRUE(response->FindStringByDottedPath("error.code"));
+    EXPECT_EQ("INVALID_ARGUMENT",
+              *response->FindStringByDottedPath("error.code"));
+  }
+  EXPECT_EQ(0u, approval.request_count());
+  ApproveWindow(client.get(), &approval);
+  content::TitleWatcher orders(target, u"Orders");
+  ASSERT_TRUE(content::ExecJs(target, "document.title = 'Orders'"));
+  ASSERT_EQ(u"Orders", orders.WaitAndGetTitle());
+  ASSERT_TRUE(client->Send(ToolCall(
+      "orders", "request_tab_access",
+      base::DictValue().Set("tab_title", "Orders"))));
+  ASSERT_TRUE(base::test::RunUntil(
+      [&] { return approval.page_request_count() == 1; }));
+  ASSERT_TRUE(approval.request().tab_target);
+  content::TitleWatcher changed(target, u"Another account");
+  ASSERT_TRUE(content::ExecJs(target, "document.title = 'Another account'"));
+  ASSERT_EQ(u"Another account", changed.WaitAndGetTitle());
+  approval.ResolvePageAt(0, id);
+  auto response = client->Read();
+  ASSERT_TRUE(response);
+  ASSERT_TRUE(response->FindStringByDottedPath("result.error.code"));
+  EXPECT_EQ("TARGET_GONE",
+            *response->FindStringByDottedPath("result.error.code"));
+  EXPECT_EQ(0u, service_->GetControlledTargetCount());
+}
+
+IN_PROC_BROWSER_TEST_F(DaoMcpServiceBrowserTest,
+                       TabTitleFallbackRequiresManualSelection) {
+  FakeApprovalDelegate approval;
+  service_->SetApprovalDelegate(&approval);
+  EnableService();
+  auto client = ConnectClient();
+  ASSERT_TRUE(client->Send(HelloRequest(nonce())));
+  ASSERT_TRUE(client->Read());
+  ApproveWindow(client.get(), &approval);
+  auto* target = chrome::AddAndReturnTabAt(
+      browser(), embedded_test_server()->GetURL("/title2.html?first"), -1,
+      false);
+  ASSERT_TRUE(content::WaitForLoadStop(target));
+  auto* duplicate = chrome::AddAndReturnTabAt(
+      browser(), embedded_test_server()->GetURL("/title2.html?second"), -1,
+      false);
+  ASSERT_TRUE(content::WaitForLoadStop(duplicate));
+  ASSERT_TRUE(client->Send(ToolCall(
+      "duplicates", "request_tab_access",
+      base::DictValue().Set("tab_title", "Title Of Awesomeness"))));
+  ASSERT_TRUE(base::test::RunUntil(
+      [&] { return approval.page_request_count() == 1; }));
+  EXPECT_FALSE(approval.request().tab_target);
+  ASSERT_EQ(2u, approval.request().tab_choices.size());
+  for (const auto& choice : approval.request().tab_choices) {
+    EXPECT_EQ(u"Title Of Awesomeness", choice.title);
+  }
+  EXPECT_EQ(0u, service_->GetControlledTargetCount());
+
+  // Neither enabling auto-approval mid-picker nor a new partial title may
+  // silently pick the active page.
+  service_->SetPageYoloModeEnabled(true);
+  auto response = client->Read();
+  ASSERT_TRUE(response);
+  ASSERT_TRUE(response->FindStringByDottedPath("result.error.code"));
+  EXPECT_EQ("TAB_NOT_FOUND",
+            *response->FindStringByDottedPath("result.error.code"));
+  EXPECT_FALSE(response->FindByDottedPath("result.data.tab_id"));
+  ASSERT_TRUE(client->Send(ToolCall(
+      "partial", "request_tab_access",
+      base::DictValue().Set("tab_title", "Awesomeness"))));
+  response = client->Read();
+  ASSERT_TRUE(response);
+  ASSERT_TRUE(response->FindStringByDottedPath("result.error.code"));
+  EXPECT_EQ("TAB_NOT_FOUND",
+            *response->FindStringByDottedPath("result.error.code"));
+  EXPECT_EQ(0u, service_->GetControlledTargetCount());
+
+  // Once the title is unique, auto-approval targets only that page.
+  auto* tabs = browser()->tab_strip_model();
+  tabs->DetachAndDeleteWebContentsAt(tabs->GetIndexOfWebContents(duplicate));
+  ASSERT_NE(target, tabs->GetActiveWebContents());
+  ASSERT_TRUE(client->Send(ToolCall(
+      "unique", "request_tab_access",
+      base::DictValue().Set("tab_title", "Title Of Awesomeness"))));
+  response = client->Read();
+  ASSERT_TRUE(response);
+  ASSERT_TRUE(response->FindStringByDottedPath("result.data.tab_id"));
+  EXPECT_EQ(GetOrCreateSidebarTabId(target),
+            *response->FindStringByDottedPath("result.data.tab_id"));
+  EXPECT_TRUE(service_->IsTargetControlled(target));
+  EXPECT_FALSE(service_->IsTargetControlled(tabs->GetActiveWebContents()));
+  EXPECT_EQ(1u, service_->GetControlledTargetCount());
+  EXPECT_EQ(1u, approval.page_request_count());
 }
 
 IN_PROC_BROWSER_TEST_F(DaoMcpServiceBrowserTest,
